@@ -2,13 +2,16 @@ import { parsePingGroupConfig } from '../src/ping-groups'
 import { parseNetworkSpeedUnit } from '../src/network-speed'
 import { parseShowConnectionChart } from '../src/connection-chart'
 import { encodeProbeDelta, encodeProbeDeltaV2 } from '../src/probe-delta'
-import { SETUP_ERROR_HEADER, missingSetupVars } from '../src/probe-setup'
+import { SETUP_ERROR_HEADER, missingSetupVars, resolveProbeOrigin } from '../src/probe-setup'
 import type { ProbePayload } from '../src/types'
+import { fetchAdaptedSeries, fetchAdaptedSnapshot, resolveActiveBackend } from './adapters'
 
 interface Env {
   ASSETS: Fetcher
-  MMWX_ORIGIN: string
-  PROBE_TOKEN: string
+  PROBE_BACKEND?: string
+  PROBE_ORIGIN?: string
+  MMWX_ORIGIN?: string
+  PROBE_TOKEN?: string
   PROBE_HUB: DurableObjectNamespace
   PROBE_POLL_INTERVAL_SECONDS?: string
   PROBE_NETWORK_SPEED_UNIT?: string
@@ -278,9 +281,11 @@ const authRoutes = new Set([
 ])
 
 function originURL(env: Env, pathname: string, search = ''): URL {
-  const origin = new URL(env.MMWX_ORIGIN)
+  const rawOrigin = resolveProbeOrigin(env)
+  if (!rawOrigin) throw new Error('PROBE_ORIGIN / MMWX_ORIGIN is not configured')
+  const origin = new URL(rawOrigin)
   if (origin.protocol !== 'https:' && origin.hostname !== '127.0.0.1' && origin.hostname !== 'localhost') {
-    throw new Error('MMWX_ORIGIN must use HTTPS')
+    throw new Error('Origin must use HTTPS')
   }
   origin.pathname = pathname
   origin.search = search
@@ -298,7 +303,7 @@ function upstreamHeaders(request: Request, env: Env): Headers {
   headers.delete('cookie')
   headers.delete('authorization')
   headers.set('X-Forwarded-Host', new URL(request.url).host)
-  headers.set('X-MMwx-Probe-Token', env.PROBE_TOKEN)
+  if (env.PROBE_TOKEN) headers.set('X-MMwx-Probe-Token', env.PROBE_TOKEN)
   return headers
 }
 
@@ -327,7 +332,7 @@ async function proxyAuth(request: Request, incoming: URL, env: Env): Promise<Res
   if (incoming.pathname.endsWith('/finish') && upstream.ok) {
     try {
       const payload = (await upstream.json()) as Record<string, unknown>
-      payload.master_origin = env.MMWX_ORIGIN
+      payload.master_origin = resolveProbeOrigin(env) || env.MMWX_ORIGIN
       return Response.json(payload, { status: upstream.status, headers: responseHeaders })
     } catch {
       return new Response('Bad upstream response', { status: 502 })
@@ -612,11 +617,17 @@ export class ProbeHub implements DurableObject {
   }
 
   private async fetchSnapshot(): Promise<string> {
-    const response = await fetch(originURL(this.env, '/api/public/probe-servers'), {
-      headers: { 'X-MMwx-Probe-Token': this.env.PROBE_TOKEN },
-    })
-    if (!response.ok) throw new Error(`upstream snapshot returned ${response.status}`)
-    const upstreamPayload = await response.text()
+    const backend = resolveActiveBackend(this.env)
+    let upstreamPayload: string
+    if (backend !== 'mmwx') {
+      upstreamPayload = await fetchAdaptedSnapshot(this.env)
+    } else {
+      const response = await fetch(originURL(this.env, '/api/public/probe-servers'), {
+        headers: this.env.PROBE_TOKEN ? { 'X-MMwx-Probe-Token': this.env.PROBE_TOKEN } : {},
+      })
+      if (!response.ok) throw new Error(`upstream snapshot returned ${response.status}`)
+      upstreamPayload = await response.text()
+    }
     if (!upstreamPayload) throw new Error('upstream snapshot was empty')
     const payload = await this.addEstimatedDailyTraffic(upstreamPayload)
     this.rememberAndBroadcast(payload)
@@ -836,14 +847,24 @@ export class ProbeHub implements DurableObject {
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const incoming = new URL(request.url)
+    const backend = resolveActiveBackend(env)
     if (incoming.pathname === '/login') {
       if (request.method !== 'GET' && request.method !== 'HEAD') {
         return new Response('Method not allowed', { status: 405 })
       }
-      if (await shouldBlockOriginLogin(request, env)) {
+      if (backend !== 'mmwx' || (await shouldBlockOriginLogin(request, env))) {
         return Response.redirect(new URL('/', incoming).toString(), 302)
       }
-      return Response.redirect(new URL('/login', env.MMWX_ORIGIN).toString(), 302)
+      const mmwxOrigin = resolveProbeOrigin(env)
+      if (!mmwxOrigin) return Response.redirect(new URL('/', incoming).toString(), 302)
+      return Response.redirect(new URL('/login', mmwxOrigin).toString(), 302)
+    }
+
+    if (authRoutes.has(incoming.pathname) && backend !== 'mmwx') {
+      return new Response('Not found', {
+        status: 404,
+        headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' },
+      })
     }
 
     // 还没填好主控地址或密钥时直接说明缺哪项，不去连主控；响应只含设置项名称，不含它们的值。
@@ -865,6 +886,7 @@ export default {
     // 文件名带内容哈希（换图即换名），可以长期缓存。只认这种文件名，别的路径不转发。
     const logo = incoming.pathname.match(PROVIDER_LOGO_PATH)
     if (logo) {
+      if (backend !== 'mmwx') return new Response('Not found', { status: 404, headers: { 'Cache-Control': 'no-store' } })
       if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405 })
       if (missingSetupVars(env).length) return new Response('Not found', { status: 404 })
       // 只把成功的图片放进边缘缓存；失败（主控刚重启、限流）不缓存，隔一会儿再取一次，
@@ -961,6 +983,27 @@ export default {
       return new Response('Not found', { status: 404, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } })
     }
 
+    if (backend !== 'mmwx') {
+      if (incoming.pathname === '/api/forward') {
+        return clientResponse(Response.json({ chains: [] }), 'BYPASS', 'origin')
+      }
+      if (incoming.pathname === '/api/series') {
+        const serverIdx = Math.max(0, Number.parseInt(incoming.searchParams.get('server') || '0', 10) || 0)
+        const range = incoming.searchParams.get('range') || '24h'
+        const metric = incoming.searchParams.get('metric') || undefined
+        try {
+          const series = await fetchAdaptedSeries(env, serverIdx, range, metric)
+          return clientResponse(Response.json(series), 'BYPASS', 'origin')
+        } catch (error) {
+          console.error('Adapted series failed', error)
+          return new Response('Upstream series unavailable', {
+            status: 502,
+            headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' },
+          })
+        }
+      }
+    }
+
     const cacheKey = probeCacheKey(request)
     if (cacheKey) {
       const cached = await edgeCache().match(cacheKey)
@@ -978,6 +1021,12 @@ export default {
       } catch (error) {
         console.error('ProbeHub stream unavailable; using direct upstream', error)
       }
+      if (backend !== 'mmwx') {
+        return new Response('Stream unavailable', {
+          status: 503,
+          headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' },
+        })
+      }
       return directUpstream(request, env, target)
     }
 
@@ -990,7 +1039,19 @@ export default {
         source = 'hub'
       } catch (error) {
         console.error('ProbeHub snapshot unavailable; using direct upstream', error)
-        upstream = await directUpstream(request, env, target)
+        if (backend !== 'mmwx') {
+          try {
+            const adapted = await fetchAdaptedSnapshot(env)
+            upstream = new Response(adapted, {
+              headers: { 'Content-Type': 'application/json; charset=utf-8' },
+            })
+          } catch (adapterError) {
+            console.error('Direct adapted snapshot failed', adapterError)
+            upstream = new Response('Upstream adapter unavailable', { status: 502 })
+          }
+        } else {
+          upstream = await directUpstream(request, env, target)
+        }
         source = 'origin-fallback'
       }
     } else {

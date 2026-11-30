@@ -2,14 +2,20 @@
   "name": "backbone-probe",
   "private": true,
   "version": "1.0.0",
-  "description": "Backbone Probe — Global optical 3D globe, orbital latency radar, and privacy-first live visitor route trace frontend for MiaoMiaoWuX",
+  "description": "Backbone Probe — Global optical 3D globe, orbital latency radar, and privacy-first live visitor route trace frontend for MMWX / Komari / Nezha v1 & v0 / ServerStatus-Rust",
   "cloudflare": {
     "bindings": {
+      "PROBE_BACKEND": {
+        "description": "后端探针类型（可选，默认 `mmwx`）。支持：`mmwx`（妙妙屋 X）、`komari`（Komari Monitor）、`nezha`（哪吒 v1）、`nezha-v0`（哪吒 v0）、`serverstatus`（ServerStatus-Rust / Hotaru / cppla）。"
+      },
+      "PROBE_ORIGIN": {
+        "description": "通用后端主控公网 HTTPS 地址（例如 `https://status.example.com`，ServerStatus 也可直填 `https://status.example.com/json/stats.json`）。若未设置则回退读取 `MMWX_ORIGIN`。"
+      },
       "MMWX_ORIGIN": {
-        "description": "妙妙屋 X 主控的公网 HTTPS 地址，例如 `https://panel.example.com`。"
+        "description": "妙妙屋 X 主控的公网 HTTPS 地址（兼容旧配置，也可直接填写 Komari / 哪吒 / ServerStatus 地址）。"
       },
       "PROBE_TOKEN": {
-        "description": "在主控的 **系统设置 → 探针** 中生成的独立探针访问密钥。"
+        "description": "访问密钥：`mmwx` 填主控独立探针密钥，`nezha-v0` 填 API Token；公开的 `komari` / `nezha` / `serverstatus` 可留空或保持默认占位值。"
       },
       "PROBE_POLL_INTERVAL_SECONDS": {
         "description": "ProbeHub 从主控采集实时快照的间隔（秒），默认 3；需要降载时可设置为 5。"
@@ -51,7 +57,7 @@
     "deploy": "./scripts/deploy.sh",
     "screenshots": "npm run build && node scripts/screenshots/capture.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test src/shared-modules.test.mjs src/probe-delta.test.mjs src/stale-data.test.mjs src/probe-snapshot-cache.test.mjs src/probe-setup.test.mjs src/forward-model.test.mjs src/forward-enrich.test.mjs src/server-categories.test.mjs src/flag-font.test.mjs src/provider-logo-dark.test.mjs src/globe.test.mjs src/conn-sparkline.test.mjs src/probe-ranges.test.mjs src/value.test.mjs src/traffic-display.test.mjs src/probe-overview.test.mjs src/globe-arcs.test.mjs src/globe-labels.test.mjs src/nezha/nezha-model.test.mjs src/backbone/backbone-model.test.mjs src/backbone/visitor-trace.test.mjs src/network-speed.test.mjs src/ping-groups.test.mjs src/theme-name.test.mjs src/theme-picker-model.test.mjs src/unlocks.test.mjs src/leaderboards.test.mjs src/mini/mini-model.test.mjs src/mini/mini-trends.test.mjs src/luminaplus/luminaplus-model.test.mjs src/luminaplus/luminaplus-appearance.test.mjs worker/ping-config.test.mjs worker/routes.test.mjs scripts/deploy-worker.test.mjs scripts/verify-deploy.test.mjs src/ran/api/mmwx-adapter.test.mjs src/ran/utils/traffic.test.mjs src/ran/i18n/zh.test.mjs"
+    "test": "node --experimental-strip-types --test src/shared-modules.test.mjs src/probe-delta.test.mjs src/stale-data.test.mjs src/probe-snapshot-cache.test.mjs src/probe-setup.test.mjs src/forward-model.test.mjs src/forward-enrich.test.mjs src/server-categories.test.mjs src/flag-font.test.mjs src/provider-logo-dark.test.mjs src/globe.test.mjs src/conn-sparkline.test.mjs src/probe-ranges.test.mjs src/value.test.mjs src/traffic-display.test.mjs src/probe-overview.test.mjs src/globe-arcs.test.mjs src/globe-labels.test.mjs src/nezha/nezha-model.test.mjs src/backbone/backbone-model.test.mjs src/backbone/visitor-trace.test.mjs src/network-speed.test.mjs src/ping-groups.test.mjs src/theme-name.test.mjs src/theme-picker-model.test.mjs src/unlocks.test.mjs src/leaderboards.test.mjs src/mini/mini-model.test.mjs src/mini/mini-trends.test.mjs src/luminaplus/luminaplus-model.test.mjs src/luminaplus/luminaplus-appearance.test.mjs worker/ping-config.test.mjs worker/routes.test.mjs worker/adapters.test.mjs scripts/deploy-worker.test.mjs scripts/verify-deploy.test.mjs src/ran/api/mmwx-adapter.test.mjs src/ran/utils/traffic.test.mjs src/ran/i18n/zh.test.mjs"
   },
   "dependencies": {
     "@simplewebauthn/browser": "^14.0.0",

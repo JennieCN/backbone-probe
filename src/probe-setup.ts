@@ -2,6 +2,19 @@
 export const SETUP_PLACEHOLDER = '待填写'
 export const SETUP_ERROR_HEADER = 'X-Probe-Setup'
 
+export type ProbeBackend = 'mmwx' | 'komari' | 'nezha' | 'nezha-v0' | 'serverstatus'
+
+export function parseProbeBackend(raw?: string): ProbeBackend {
+  const norm = (raw || '').trim().toLowerCase()
+  if (norm === 'komari') return 'komari'
+  if (norm === 'nezha' || norm === 'nezha-v1' || norm === 'nezhav1') return 'nezha'
+  if (norm === 'nezha-v0' || norm === 'nezhav0') return 'nezha-v0'
+  if (norm === 'serverstatus' || norm === 'serverstatus-rust' || norm === 'ssr' || norm === 'hotaru') {
+    return 'serverstatus'
+  }
+  return 'mmwx'
+}
+
 const filled = (value: string | undefined): value is string => {
   const text = value?.trim()
   return !!text && text !== SETUP_PLACEHOLDER
@@ -16,11 +29,32 @@ function validOrigin(value: string): boolean {
   }
 }
 
+export function resolveProbeOrigin(env: { PROBE_ORIGIN?: string; MMWX_ORIGIN?: string }): string | undefined {
+  if (filled(env.PROBE_ORIGIN)) return env.PROBE_ORIGIN.trim()
+  if (filled(env.MMWX_ORIGIN)) return env.MMWX_ORIGIN.trim()
+  return undefined
+}
+
+export function backendRequiresToken(backend: ProbeBackend): boolean {
+  return backend === 'mmwx' || backend === 'nezha-v0'
+}
+
 /** 返回还没填好的设置项名称；地址格式不对也算没填好。 */
-export function missingSetupVars(env: { MMWX_ORIGIN?: string, PROBE_TOKEN?: string }): string[] {
+export function missingSetupVars(env: {
+  PROBE_BACKEND?: string
+  PROBE_ORIGIN?: string
+  MMWX_ORIGIN?: string
+  PROBE_TOKEN?: string
+}): string[] {
+  const backend = parseProbeBackend(env.PROBE_BACKEND)
+  const origin = resolveProbeOrigin(env)
   const missing: string[] = []
-  if (!filled(env.MMWX_ORIGIN) || !validOrigin(env.MMWX_ORIGIN)) missing.push('MMWX_ORIGIN')
-  if (!filled(env.PROBE_TOKEN)) missing.push('PROBE_TOKEN')
+  if (!origin || !validOrigin(origin)) {
+    missing.push(backend === 'mmwx' && !filled(env.PROBE_ORIGIN) ? 'MMWX_ORIGIN' : 'PROBE_ORIGIN')
+  }
+  if (backendRequiresToken(backend) && !filled(env.PROBE_TOKEN)) {
+    missing.push('PROBE_TOKEN')
+  }
   return missing
 }
 
