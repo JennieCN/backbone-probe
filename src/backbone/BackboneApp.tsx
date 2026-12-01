@@ -41,7 +41,7 @@ const BackboneTopology = lazy(() => import('./BackboneTopology').then((m) => ({ 
 const BackboneFleetOverview = lazy(() =>
   import('./BackboneFleetOverview').then((m) => ({ default: m.BackboneFleetOverview })),
 )
-import { BACKBONE_2D_ZOOM_MAX, BACKBONE_ZOOM_MAX, BACKBONE_ZOOM_MIN } from './zoom-math'
+import { BACKBONE_2D_ZOOM_MAX, BACKBONE_3D_ZOOM_MAX, BACKBONE_ZOOM_MAX, BACKBONE_ZOOM_MIN } from './zoom-math'
 import {
   BACKBONE_COLOR_KEY,
   BACKBONE_LANG_KEY,
@@ -1263,17 +1263,22 @@ export default function BackboneApp({
               <button
                 type="button"
                 title="缩小"
-                onClick={() => setZoom((z) => Math.max(BACKBONE_ZOOM_MIN, Math.round((z / 1.2) * 100) / 100))}
+                onClick={() => setZoom((z) => Math.max(BACKBONE_ZOOM_MIN, Math.round((z / 1.25) * 100) / 100))}
               >
                 <Minus size={12} />
               </button>
-              <span className="bb-mono">{zoom.toFixed(1)}×</span>
+              <span className="bb-mono">{zoom >= 10 ? zoom.toFixed(0) : zoom.toFixed(1)}×</span>
               <button
                 type="button"
                 title="放大"
                 onClick={() => {
-                  const maxZ = mode === '2d' ? BACKBONE_2D_ZOOM_MAX : BACKBONE_ZOOM_MAX
-                  setZoom((z) => Math.min(maxZ, Math.round((z * 1.2) * 100) / 100))
+                  const maxZ =
+                    mode === '3d'
+                      ? BACKBONE_3D_ZOOM_MAX
+                      : mode === '2d'
+                        ? BACKBONE_2D_ZOOM_MAX
+                        : BACKBONE_ZOOM_MAX
+                  setZoom((z) => Math.min(maxZ, Math.round((z * 1.25) * 100) / 100))
                 }}
               >
                 <Plus size={12} />

@@ -26,11 +26,17 @@ import {
   type VisitorRouteAnalysis,
 } from './visitor-trace'
 import {
-  BACKBONE_ZOOM_MAX,
+  BACKBONE_3D_ZOOM_MAX,
   clampBackboneZoom,
   globeDistanceForZoom,
   wheelZoomFactor,
 } from './zoom-math'
+import {
+  GLOBE_STYLE_STORAGE_KEY,
+  GlobeTileManager,
+  readStoredGlobeMapStyle,
+  type GlobeMapStyle,
+} from './globe-tiles'
 import {
   buildMemberGlobeOverlay,
   formatBytesCompact,
@@ -748,7 +754,22 @@ export function BackboneGlobe3D({
   const [includeSelfMembers, setIncludeSelfMembers] = useState(false)
   const [selectedMemberUser, setSelectedMemberUser] = useState<string | null>(null)
   const [dayNight, setDayNight] = useState(true)
+  const [mapStyle, setMapStyle] = useState<GlobeMapStyle>(() => readStoredGlobeMapStyle())
   const earthMatRef = useRef<THREE.ShaderMaterial | null>(null)
+  const tileMgrRef = useRef<GlobeTileManager | null>(null)
+
+  useEffect(() => {
+    tileMgrRef.current?.setStyle(mapStyle)
+    try {
+      localStorage.setItem(GLOBE_STYLE_STORAGE_KEY, mapStyle)
+    } catch {
+      /* ignore storage errors */
+    }
+  }, [mapStyle])
+
+  useEffect(() => {
+    tileMgrRef.current?.setDayNight(dayNight)
+  }, [dayNight])
 
   const visitorAnalysis: VisitorRouteAnalysis | null = useMemo(
     () => (visitorTelemetry ? analyzeVisitorRoute(visitorTelemetry, directProbe, graph, forwardChains) : null),
@@ -953,7 +974,7 @@ export function BackboneGlobe3D({
     camStateRef.current.velLon = 0
     camStateRef.current.velLat = 0
     if (focusTarget.zoom !== undefined) {
-      const clamped = clampBackboneZoom(focusTarget.zoom, BACKBONE_ZOOM_MAX)
+      const clamped = clampBackboneZoom(focusTarget.zoom, BACKBONE_3D_ZOOM_MAX)
       camStateRef.current.targetZoom = clamped
       lastReportedZoomRef.current = Math.round(clamped * 100) / 100
       onZoomChangeRef.current(lastReportedZoomRef.current)
@@ -1760,7 +1781,7 @@ export function BackboneGlobe3D({
     const camera = new THREE.PerspectiveCamera(
       40,
       (container.clientWidth || 1280) / Math.max(1, container.clientHeight || 760),
-      1,
+      0.25,
       2500,
     )
 
@@ -1797,15 +1818,16 @@ export function BackboneGlobe3D({
     )
     scene.add(stars)
 
-    // 2. 4K Real-Time Solar Day/Night Terminator Earth + NASA Black Marble Golden City Lights!
+    // 2. Offline-safe 4K Base Earth + Multi-LOD Real Slippy Map Tile Overlay (Carto Dark/Voyager @2x & Esri Satellite z=2..8)
+    const sunDir = computeSunDirection()
     const { dayMap, nightMap, specularMap } = getEarthTextures()
-    const earthGeo = new THREE.SphereGeometry(GLOBE_RADIUS, 96, 96)
+    const earthGeo = new THREE.SphereGeometry(GLOBE_RADIUS, 128, 128)
     const earthMat = new THREE.ShaderMaterial({
       uniforms: {
         uDayMap: { value: dayMap },
         uNightMap: { value: nightMap },
         uSpecMap: { value: specularMap },
-        uSunDir: { value: computeSunDirection() },
+        uSunDir: { value: sunDir.clone() },
         uDayNight: { value: latestRef.current.dayNight ? 1.0 : 0.0 },
       },
       vertexShader: `
@@ -1865,6 +1887,16 @@ export function BackboneGlobe3D({
     earthMatRef.current = earthMat
     scene.add(new THREE.Mesh(earthGeo, earthMat))
 
+    const tileMgr = new GlobeTileManager({
+      style: mapStyle,
+      dayNight: latestRef.current.dayNight,
+      sunDir,
+      baseRadius: GLOBE_RADIUS,
+      maxAnisotropy: renderer.capabilities.getMaxAnisotropy(),
+    })
+    tileMgrRef.current = tileMgr
+    scene.add(tileMgr.group)
+
     // 2b. Precision Orbital HUD Gimbal Rings (SpaceX / Astronomical Telemetry Depth)
     const orbitalGimbal = buildOrbitalGimbalGroup()
     scene.add(orbitalGimbal)
@@ -1898,9 +1930,12 @@ export function BackboneGlobe3D({
     })
     scene.add(new THREE.Mesh(innerRimGeo, innerRimMat))
 
-    // 3b. Soft Outer Atmospheric Corona (exponential smooth falloff to zero at outer limb)
+    // 3b. Soft Outer Atmospheric Corona (fades smoothly before camera enters close-up street zoom)
     const atmoGeo = new THREE.SphereGeometry(GLOBE_RADIUS * 1.13, 72, 72)
     const atmoMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uFade: { value: 1.0 },
+      },
       vertexShader: `
         varying vec3 vNormal;
         varying vec3 vViewDir;
@@ -1912,11 +1947,12 @@ export function BackboneGlobe3D({
         }
       `,
       fragmentShader: `
+        uniform float uFade;
         varying vec3 vNormal;
         varying vec3 vViewDir;
         void main() {
           float d = clamp(dot(-vNormal, vViewDir), 0.0, 1.0);
-          float glow = pow(d, 3.8) * 0.42;
+          float glow = pow(d, 3.8) * 0.42 * uFade;
           vec3 col = mix(vec3(0.06, 0.26, 0.72), vec3(0.30, 0.74, 1.0), clamp(d * 1.7, 0.0, 1.0));
           gl_FragColor = vec4(col, glow);
         }
@@ -1955,7 +1991,7 @@ export function BackboneGlobe3D({
     const ndc = new THREE.Vector2()
 
     const applyTargetZoom = (rawZoom: number) => {
-      const nextZ = clampBackboneZoom(rawZoom, BACKBONE_ZOOM_MAX)
+      const nextZ = clampBackboneZoom(rawZoom, BACKBONE_3D_ZOOM_MAX)
       camStateRef.current.targetZoom = nextZ
       const rounded = Math.round(nextZ * 100) / 100
       if (Math.abs(rounded - lastReportedZoomRef.current) >= 0.01) {
@@ -2051,9 +2087,11 @@ export function BackboneGlobe3D({
       const dLat = dy * sens
       cam.lon = ((cam.lon + dLon + 540) % 360) - 180
       cam.lat = Math.max(-68, Math.min(68, cam.lat + dLat))
-      // Smooth EMA velocity capped gently so releasing feels silky, never flinging wildly
-      cam.velLon = Math.max(-2.4, Math.min(2.4, cam.velLon * 0.55 + dLon * 0.45))
-      cam.velLat = Math.max(-1.6, Math.min(1.6, cam.velLat * 0.55 + dLat * 0.45))
+      // Smooth EMA velocity scaled down at deep zoom so releasing never flings past a city
+      const maxVelLon = 2.4 / Math.max(1, cam.zoom * 0.75)
+      const maxVelLat = 1.6 / Math.max(1, cam.zoom * 0.75)
+      cam.velLon = Math.max(-maxVelLon, Math.min(maxVelLon, cam.velLon * 0.55 + dLon * 0.45))
+      cam.velLat = Math.max(-maxVelLat, Math.min(maxVelLat, cam.velLat * 0.55 + dLat * 0.45))
     }
     const handlePointerUp = (e: PointerEvent) => {
       activePointers.delete(e.pointerId)
@@ -2143,7 +2181,7 @@ export function BackboneGlobe3D({
           c.velLon *= 0.91
           c.velLat *= 0.91
         } else if (orbit) {
-          c.lon = ((c.lon + 0.07 + 540) % 360) - 180
+          c.lon = ((c.lon + 0.07 / Math.max(1, c.zoom) + 540) % 360) - 180
         }
       }
 
@@ -2157,6 +2195,10 @@ export function BackboneGlobe3D({
       } else {
         camera.lookAt(0, 0, 0)
       }
+
+      // Stream & fade multi-LOD real map tiles matching the current camera view & zoom level
+      tileMgr.update(camera, c.zoom, now)
+      atmoMat.uniforms.uFade.value = THREE.MathUtils.clamp((dist - 116) / 24, 0, 1)
 
       // Advance GLSL flowing light-beam shader time + GPU Bandwidth Particle Starstream + Sonar Rings at 60fps
       const sec = now * 0.001
@@ -2418,6 +2460,8 @@ export function BackboneGlobe3D({
       window.removeEventListener('pointermove', handlePointerMove)
       window.removeEventListener('pointerup', handlePointerUp)
       window.removeEventListener('pointercancel', handlePointerUp)
+      tileMgr.dispose()
+      tileMgrRef.current = null
       renderer.dispose()
       if (dom.parentNode === container) container.removeChild(dom)
     }
@@ -2466,13 +2510,39 @@ export function BackboneGlobe3D({
             流量热力
           </button>
         </div>
+        <div className="bb-lens-seg bb-mapstyle-seg" role="group" aria-label="地球底图风格">
+          <button
+            type="button"
+            className={mapStyle === 'dark' ? 'is-active' : ''}
+            onClick={() => setMapStyle('dark')}
+            title="暗夜高清地图（Carto Dark Matter Retina 多级瓦片，最高支持 24× 街道级细节）"
+          >
+            暗夜
+          </button>
+          <button
+            type="button"
+            className={mapStyle === 'satellite' ? 'is-active is-sat' : ''}
+            onClick={() => setMapStyle('satellite')}
+            title="真彩高清卫星影像（Esri World Imagery 多级瓦片）"
+          >
+            卫星
+          </button>
+          <button
+            type="button"
+            className={mapStyle === 'voyager' ? 'is-active is-day' : ''}
+            onClick={() => setMapStyle('voyager')}
+            title="浅色高清街道地图（Carto Voyager Retina 多级瓦片）"
+          >
+            浅图
+          </button>
+        </div>
         <button
           type="button"
           className={`bb-lens-solar ${dayNight ? 'is-on' : ''}`}
           onClick={() => setDayNight((v) => !v)}
-          title="切换真实天文太阳昼夜晨昏线与夜半球城市灯火"
+          title="切换真实天文太阳昼夜晨昏线"
         >
-          {dayNight ? '☀ 昼夜灯火' : '☾ 纯暗底图'}
+          {dayNight ? '☀ 昼夜' : '☾ 均光'}
         </button>
       </div>
 

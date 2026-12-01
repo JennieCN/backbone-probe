@@ -5108,8 +5108,11 @@ html.theme-backbone .mini-detail {
   right: 18px;
   z-index: 16;
   display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
   gap: 8px;
+  max-width: calc(100% - 36px);
   pointer-events: auto;
 }
 
@@ -5155,6 +5158,20 @@ html.theme-backbone .mini-detail {
 .bb-lens-seg button.is-active.is-heat {
   background: rgba(245, 158, 11, 0.22);
   color: #fcd34d;
+}
+
+.bb-mapstyle-seg button {
+  padding: 4px 9px;
+}
+
+.bb-lens-seg button.is-active.is-sat {
+  background: rgba(16, 185, 129, 0.22);
+  color: #6ee7b7;
+}
+
+.bb-lens-seg button.is-active.is-day {
+  background: rgba(226, 232, 240, 0.22);
+  color: #f8fafc;
 }
 
 .bb-lens-solar {
