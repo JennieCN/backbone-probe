@@ -48,6 +48,7 @@ import {
   createCartographicCableMaterial,
 } from './globe-beams'
 import { buildRouteNetwork, composeRoutePath, sampleNetworkEdge, type LonLat } from './route-network'
+import { buildFlowSystem, updateFlowSystem, type FlowRouteSpec, type FlowSystem } from './link-flow'
 import {
   buildMemberGlobeOverlay,
   compactMemberClientIps,
@@ -732,6 +733,14 @@ export function BackboneGlobe3D({
   const [selectedMemberUser, setSelectedMemberUser] = useState<string | null>(null)
   const [dayNight, setDayNight] = useState(true)
   const [mapStyle, setMapStyle] = useState<GlobeMapStyle>(() => readStoredGlobeMapStyle())
+  const linkStyle = useMemo<'trunk' | 'flow'>(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('links') === 'flow' ? 'flow' : 'trunk'
+    } catch {
+      return 'trunk'
+    }
+  }, [])
+  const flowRef = useRef<FlowSystem | null>(null)
   const earthMatRef = useRef<THREE.ShaderMaterial | null>(null)
   const tileMgrRef = useRef<GlobeTileManager | null>(null)
 
@@ -1188,7 +1197,7 @@ export function BackboneGlobe3D({
 
     // 0. QUIET CONTEXT — real-world subsea systems as faint monochrome hairlines.
     //    Context only: it must never compete with the fleet's own links.
-    if (activeLens !== 'visitor') {
+    if (activeLens !== 'visitor' && linkStyle === 'trunk') {
       const hairMat = new THREE.LineBasicMaterial({ color: 0xa8bccf, transparent: true, opacity: 0.16, depthWrite: false })
       for (const cable of SAMPLED_AMBIENT) {
         const pts = cable.samples.map(([lon, lat]) => latLonToVec3(lon, lat, GLOBE_RADIUS + 0.12))
@@ -1238,6 +1247,7 @@ export function BackboneGlobe3D({
     const edgeSamples = new Map<string, LonLat[]>()
     const hasFocus = visibleRoutes.some((v) => v.isHov)
 
+    if (linkStyle === 'trunk') {
     // 1a. Network edges (quiet steel, crisp dark casing; trunks naturally wider than feeders)
     for (const edge of network.edges) {
       const samples = sampleNetworkEdge(edge)
@@ -1258,6 +1268,8 @@ export function BackboneGlobe3D({
       const mesh = new THREE.Mesh(buildSurfaceRibbonGeometry(pts, halfW, 0, true), mat)
       mesh.renderOrder = 3
       group.add(mesh)
+    }
+
     }
 
     // 1b. Junction nodes where trunks split / merge (real landing clusters), skipping city hubs (DOM markers)
@@ -1292,6 +1304,7 @@ export function BackboneGlobe3D({
       }
     }
 
+    if (linkStyle === 'trunk') {
     // 1c. Active / focused routes: drawn on top, pixel-aligned to the shared trunk.
     //     A tri-network route is literally 3 carrier return paths → render 3 parallel fibres
     //     (电 / 联 / 移, matching the legend) that fan out of each city and converge back into it.
@@ -1362,6 +1375,61 @@ export function BackboneGlobe3D({
         mesh.renderOrder = 7
         group.add(mesh)
       })
+    }
+
+    }
+
+    // 1d. NO-LINE MODE — links exist only as the traffic moving on them.
+    flowRef.current = null
+    if (linkStyle === 'flow') {
+      // Lane width is kept roughly constant on screen across zoom levels
+      const flowScale = 1 / Math.pow(Math.max(1, camStateRef.current.targetZoom), 0.7)
+      const specs: FlowRouteSpec[] = []
+      for (const v of visibleRoutes) {
+        const path = composeRoutePath(network, v.corridor.realWaypoints, edgeSamples)
+        if (path.length < 2) continue
+        let pts = path.map(([lon, lat]) => latLonToVec3(lon, lat, GLOBE_RADIUS + 0.34))
+        if (v.dir < 0) pts = [...pts].reverse()
+        const prof = v.corridor.profile
+        const fHub = g.hubMap.get(v.corridor.fromCode)
+        const tHub = g.hubMap.get(v.corridor.toCode)
+        const mbps =
+          (((fHub?.stations.reduce((acc, x) => acc + x.uploadSpeed + x.downloadSpeed, 0) ?? 0) +
+            (tHub?.stations.reduce((acc, x) => acc + x.uploadSpeed + x.downloadSpeed, 0) ?? 0)) *
+            8) /
+          1_000_000
+        const dim = hasFocus && !v.isHov && !v.isActive
+        if (v.isFault) {
+          // A broken link stalls: sparse, slow red packets that never get anywhere fast
+          specs.push({
+            pts, count: 10, colors: [0xf43f5e], alpha: 0.9 * lensArcOpacityScale, speed: 1.6,
+            reverseFrac: 0, spread: 0.12, size: 3.4, seed: `${v.corridor.corridorKey}:fault`,
+          })
+          continue
+        }
+        const colors =
+          v.isActive && prof.carriers.length >= 2
+            ? prof.carriers.slice(0, 3).map((cc) => parseInt(cc.color.replace('#', ''), 16))
+            : v.isActive || v.isHov
+              ? [prof.kind === 'iepl' ? 0x34d399 : (prof.strandHexes[0] ?? 0x38bdf8)]
+              : [0xdbe7f2]
+        specs.push({
+          pts,
+          count: v.isActive ? 520 : v.isHov ? 180 : Math.round(40 + Math.min(110, Math.sqrt(mbps) * 14)),
+          colors,
+          alpha: (v.isActive ? 0.95 : v.isHov ? 0.9 : dim ? 0.28 : 0.72) * lensArcOpacityScale,
+          speed: 12,
+          reverseFrac: 0.3,
+          spread: (v.isActive ? 2.3 : 1.25) * flowScale,
+          size: v.isActive ? 3.0 : 2.4,
+          seed: v.corridor.corridorKey,
+        })
+      }
+      const sys = buildFlowSystem(specs, Math.min(window.devicePixelRatio || 1, 2))
+      if (sys) {
+        group.add(sys.points)
+        flowRef.current = sys
+      }
     }
 
     // 1b. LIVE REAL-TIME VISITOR IP & ROUTE TRAJECTORY (self route OR admin-only carpool members!)
@@ -2214,6 +2282,8 @@ export function BackboneGlobe3D({
       }
 
       // Advance live-bandwidth particle starstream smoothly along each great-circle arch
+      if (flowRef.current) updateFlowSystem(flowRef.current, sec, c.zoom)
+
       const pStream = particleStreamRef.current
       if (pStream) {
         const arr = pStream.posAttr.array as Float32Array
