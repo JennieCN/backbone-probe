@@ -17,6 +17,7 @@ interface Env {
   PROBE_NETWORK_SPEED_UNIT?: string
   PROBE_SHOW_CONNECTION_CHART?: string
   PROBE_DEFAULT_THEME?: string
+  PROBE_ADMIN_URL?: string
   PROBE_BACKGROUND_URL?: string
   PROBE_BACKGROUND_OVERLAY?: string
   PROBE_BACKGROUND_POSITION?: string
@@ -53,11 +54,26 @@ const ESTIMATED_TRAFFIC_FLUSH_MS = 5 * 60 * 1_000
 const BACKGROUND_POSITIONS = new Set(['center', 'top', 'bottom', 'left', 'right'])
 const DEFAULT_BACKGROUND_THEMES = 'pixel,flat,anime,glass,sweet,meow,lumina,premium,ran,glassmorphism,emerald'
 
+function parseSafeAdminUrl(raw?: string): string | undefined {
+  const value = raw?.trim()
+  if (!value) return undefined
+  if (value.startsWith('/') && !value.startsWith('//')) return value
+  try {
+    const parsed = new URL(value)
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') return parsed.toString()
+  } catch {
+    /* ignore */
+  }
+  return undefined
+}
+
 function runtimeThemeConfig(env: Env): Record<string, unknown> {
   const defaultTheme = env.PROBE_DEFAULT_THEME?.trim()
+  const adminUrl = parseSafeAdminUrl(env.PROBE_ADMIN_URL)
   return {
     ...runtimeBackgroundConfig(env),
     ...(defaultTheme && /^[a-z0-9_-]{1,64}$/i.test(defaultTheme) ? { defaultTheme } : {}),
+    ...(adminUrl ? { adminUrl } : {}),
     networkSpeedUnit: parseNetworkSpeedUnit(env.PROBE_NETWORK_SPEED_UNIT),
     showConnectionChart: parseShowConnectionChart(env.PROBE_SHOW_CONNECTION_CHART),
     pingGroups: parsePingGroupConfig({

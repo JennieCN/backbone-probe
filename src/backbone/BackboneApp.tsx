@@ -8,6 +8,7 @@ import {
   Eye,
   EyeOff,
   Globe,
+  LayoutDashboard,
   LayoutGrid,
   Map as MapIcon,
   Minus,
@@ -28,7 +29,7 @@ import type { ProbePayload, ThemeName } from '../types'
 import { ThemeSelect } from '../ThemePicker'
 import { PasskeyLogin } from '../PasskeyLogin'
 import { ProviderLogo } from '../ProviderLogo'
-import { applyAppearance, getThemeOverride } from '../use-probe'
+import { applyAppearance, getThemeOverride, useRuntimeAdminUrl } from '../use-probe'
 import { openServerDetail } from '../server-detail-route'
 import { BackboneMap, type BackboneFocusTarget, type BackboneProjectionMode } from './BackboneMap'
 import { BackboneGlobe3D } from './BackboneGlobe3D'
@@ -149,6 +150,7 @@ export default function BackboneApp({
   const [overviewTab, setOverviewTab] = useState<FleetOverviewTab>('nodes')
   const [lang, setLangState] = useState<BackboneLang>(readBackboneLang)
   const [colorMode, setColorModeState] = useState<BackboneColorMode>(readBackboneColorMode)
+  const adminUrl = useRuntimeAdminUrl()
 
   const setLang = (next: BackboneLang) => {
     setLangState(next)
@@ -673,7 +675,20 @@ export default function BackboneApp({
           )}
 
           <ThemeSelect value={getThemeOverride()} onChange={onThemeChange} />
-          {!data.block_login && <PasskeyLogin />}
+          {!data.block_login && (
+            adminUrl ? (
+              <a
+                className="bb-ops-admin-btn"
+                href={adminUrl}
+                title={lang === 'en' ? 'Open Admin Dashboard' : '跳转妙妙屋管理后台'}
+              >
+                <LayoutDashboard size={13} />
+                <span>{t('adminPanel')}</span>
+              </a>
+            ) : (
+              <PasskeyLogin />
+            )
+          )}
         </div>
       </header>
 

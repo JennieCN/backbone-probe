@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { startAuthentication } from '@simplewebauthn/browser'
 import { KeyRound } from 'lucide-react'
+import { useRuntimeAdminUrl } from './use-probe'
 import './PasskeyLogin.css'
 
 function isSecure(): boolean {
@@ -33,10 +34,15 @@ interface FinishPayload {
 export function PasskeyLogin({ buttonClassName, iconSize = 18 }: { buttonClassName?: string; iconSize?: number } = {}) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const adminUrl = useRuntimeAdminUrl()
 
-  if (!isSecure()) return null
+  if (!adminUrl && !isSecure()) return null
 
   const login = async () => {
+    if (adminUrl) {
+      window.location.href = adminUrl
+      return
+    }
     setBusy(true)
     setError(null)
     try {
@@ -83,9 +89,9 @@ export function PasskeyLogin({ buttonClassName, iconSize = 18 }: { buttonClassNa
       <button
         type="button"
         className={buttonClassName}
-        aria-label="使用 Passkey 登录"
+        aria-label={adminUrl ? '进入管理后台' : '使用 Passkey 登录'}
         aria-busy={busy}
-        title="使用 Passkey 登录"
+        title={adminUrl ? '进入管理后台' : '使用 Passkey 登录'}
         onClick={login}
         disabled={busy}
       >

@@ -19,6 +19,34 @@ export const NEZHA_MODE_KEY = 'jiwo-nezha-mode'
 let runtimeBackground: ProbeBackgroundAppearance | undefined
 let runtimeDefaultTheme: string | undefined =
   (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_DEFAULT_THEME?.trim() || undefined
+function safeAdminUrl(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const raw = value.trim()
+  if (!raw) return null
+  if (raw.startsWith('/') && !raw.startsWith('//')) return raw
+  try {
+    const parsed = new URL(raw)
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.toString() : null
+  } catch {
+    return null
+  }
+}
+let runtimeAdminUrl: string | null = safeAdminUrl(
+  (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_ADMIN_URL,
+)
+const adminUrlListeners = new Set<(url: string | null) => void>()
+export function getRuntimeAdminUrl(): string | null {
+  return runtimeAdminUrl
+}
+export function useRuntimeAdminUrl(): string | null {
+  const [url, setUrl] = useState<string | null>(runtimeAdminUrl)
+  useEffect(() => {
+    setUrl(runtimeAdminUrl)
+    adminUrlListeners.add(setUrl)
+    return () => { adminUrlListeners.delete(setUrl) }
+  }, [])
+  return url
+}
 let runtimePingGroups = DEFAULT_PING_GROUP_CONFIG
 let runtimeNetworkSpeedUnit = DEFAULT_NETWORK_SPEED_UNIT
 // 配置返回前先不挂载小折线，避免 CF 已关闭时首屏闪现。
@@ -76,10 +104,15 @@ function loadRuntimeThemeConfig(): Promise<void> {
   runtimeThemeConfigPromise = fetch('/api/theme-config', { cache: 'no-store' })
     .then(async (response) => {
       if (!response.ok) return
-      const config = await response.json() as { background?: ProbeBackgroundAppearance; defaultTheme?: string; pingGroups?: PingGroupConfig; networkSpeedUnit?: unknown; showConnectionChart?: unknown }
+      const config = await response.json() as { background?: ProbeBackgroundAppearance; defaultTheme?: string; adminUrl?: string; pingGroups?: PingGroupConfig; networkSpeedUnit?: unknown; showConnectionChart?: unknown }
       if (config.background?.url) runtimeBackground = config.background
       if (typeof config.defaultTheme === 'string' && config.defaultTheme.trim()) {
         runtimeDefaultTheme = config.defaultTheme.trim()
+      }
+      const nextAdmin = safeAdminUrl(config.adminUrl)
+      if (nextAdmin) {
+        runtimeAdminUrl = nextAdmin
+        adminUrlListeners.forEach((fn) => fn(nextAdmin))
       }
       runtimePingGroups = parsePingGroupConfig(config.pingGroups)
       runtimeNetworkSpeedUnit = parseNetworkSpeedUnit(config.networkSpeedUnit)

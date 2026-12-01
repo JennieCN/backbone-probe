@@ -7415,3 +7415,50 @@ html.theme-backbone .mini-detail {
   border-color: #0284c7;
   color: #ffffff;
 }
+
+/* Direct Admin Panel Jump Button */
+.bb-ops-admin-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid rgba(56, 189, 248, 0.36);
+  background: rgba(56, 189, 248, 0.14);
+  color: #e0f2fe;
+  font-size: 11.5px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.bb-ops-admin-btn:hover {
+  background: rgba(56, 189, 248, 0.24);
+  border-color: rgba(56, 189, 248, 0.62);
+  color: #ffffff;
+}
+
+.bb-root.bb-light .bb-ops-admin-btn {
+  background: rgba(2, 132, 199, 0.1);
+  border-color: rgba(2, 132, 199, 0.35);
+  color: #0369a1;
+}
+
+.bb-root.bb-light .bb-ops-admin-btn:hover {
+  background: #0284c7;
+  border-color: #0284c7;
+  color: #ffffff;
+}
+
+@media (max-width: 760px) {
+  .bb-ops-admin-btn span {
+    display: none;
+  }
+
+  .bb-ops-admin-btn {
+    padding: 0 7px;
+  }
+}

@@ -53,3 +53,21 @@ test('CF connection chart switch is public display config, defaults on and respe
     assert.equal(JSON.stringify(body).includes('private'), false)
   }
 })
+
+
+test('PROBE_ADMIN_URL emits safe relative/https adminUrl and rejects unsafe schemes', async () => {
+  for (const [value, expected] of [
+    ['/', '/'],
+    ['/admin', '/admin'],
+    ['https://panel.example.com/', 'https://panel.example.com/'],
+    ['javascript:alert(1)', undefined],
+    ['//evil.example.com', undefined],
+    ['', undefined],
+  ]) {
+    const response = await worker.fetch(new Request('https://probe.test/api/theme-config'), {
+      PROBE_ADMIN_URL: value,
+    }, {})
+    const body = await response.json()
+    assert.equal(body.adminUrl, expected)
+  }
+})
