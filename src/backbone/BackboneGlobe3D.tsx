@@ -31,6 +31,14 @@ import {
   globeDistanceForZoom,
   wheelZoomFactor,
 } from './zoom-math'
+import {
+  buildMemberGlobeOverlay,
+  formatBytesCompact,
+  formatRelativeTime,
+  maskMemberUsername,
+  type AdminMemberActivityPayload,
+  type MemberGlobeOverlay,
+} from './admin-members'
 
 export type BackboneGlobeLens = 'routing' | 'visitor' | 'heatmap'
 
@@ -734,6 +742,11 @@ export function BackboneGlobe3D({
   const [dualProbeEnabled, setDualProbeEnabled] = useState(false)
   const [maskOwnIp, setMaskOwnIp] = useState(true)
   const [visitorPanelCollapsed, setVisitorPanelCollapsed] = useState(false)
+  const [adminMembers, setAdminMembers] = useState<AdminMemberActivityPayload | null>(null)
+  const [adminMembersLoading, setAdminMembersLoading] = useState(false)
+  const [visitorSubTab, setVisitorSubTab] = useState<'self' | 'members'>('self')
+  const [includeSelfMembers, setIncludeSelfMembers] = useState(false)
+  const [selectedMemberUser, setSelectedMemberUser] = useState<string | null>(null)
   const [dayNight, setDayNight] = useState(true)
   const earthMatRef = useRef<THREE.ShaderMaterial | null>(null)
 
@@ -741,6 +754,36 @@ export function BackboneGlobe3D({
     () => (visitorTelemetry ? analyzeVisitorRoute(visitorTelemetry, directProbe, graph, forwardChains) : null),
     [visitorTelemetry, directProbe, graph, forwardChains],
   )
+
+  const memberOverlay: MemberGlobeOverlay | null = useMemo(() => {
+    if (!adminMembers || visitorSubTab !== 'members') return null
+    return buildMemberGlobeOverlay(adminMembers.members, selectedMemberUser, graph)
+  }, [adminMembers, visitorSubTab, selectedMemberUser, graph])
+
+  const fetchAdminMembers = useCallback(async (includeSelf: boolean) => {
+    setAdminMembersLoading(true)
+    try {
+      const qs = includeSelf ? '?include_self=1' : ''
+      const resp = await fetch(`/api/member-activity${qs}`, {
+        credentials: 'same-origin',
+        cache: 'no-store',
+      })
+      if (!resp.ok) {
+        setAdminMembers(null)
+        setVisitorSubTab('self')
+        return
+      }
+      const payload = (await resp.json()) as AdminMemberActivityPayload
+      if (payload && Array.isArray(payload.members)) {
+        setAdminMembers(payload)
+      }
+    } catch {
+      setAdminMembers(null)
+      setVisitorSubTab('self')
+    } finally {
+      setAdminMembersLoading(false)
+    }
+  }, [])
 
   const runVisitorDetection = useCallback(
     async (forceRefresh = false, autoFrame = true) => {
@@ -822,6 +865,12 @@ export function BackboneGlobe3D({
       cancelled = true
     }
   }, [lens, dualProbeEnabled])
+
+  // Silently probe admin-only member activity endpoint when entering 'visitor' lens (401/404 for public visitors)
+  useEffect(() => {
+    if (lens !== 'visitor') return
+    void fetchAdminMembers(includeSelfMembers)
+  }, [lens, includeSelfMembers, fetchAdminMembers])
   const particleStreamRef = useRef<{
     points: THREE.Points
     posAttr: THREE.BufferAttribute
@@ -1014,6 +1063,8 @@ export function BackboneGlobe3D({
     lens,
     dayNight,
     visitorAnalysis,
+    visitorSubTab,
+    memberOverlay,
   })
   latestRef.current = {
     graph,
@@ -1029,6 +1080,8 @@ export function BackboneGlobe3D({
     lens,
     dayNight,
     visitorAnalysis,
+    visitorSubTab,
+    memberOverlay,
   }
 
   const dynamicGroupRef = useRef<THREE.Group | null>(null)
@@ -1064,6 +1117,8 @@ export function BackboneGlobe3D({
       fleetCurves: curves,
       lens: activeLens,
       visitorAnalysis: vAnalysis,
+      visitorSubTab: vSubTab,
+      memberOverlay: mOverlay,
     } = latestRef.current
 
     const shaderMats: THREE.ShaderMaterial[] = []
@@ -1247,8 +1302,104 @@ export function BackboneGlobe3D({
       rayLines.push({ line: spineLine, fiberId: fiber.id })
     })
 
-    // 1b. LIVE REAL-TIME VISITOR IP & ROUTE TRAJECTORY (when 'visitor' lens is active!)
-    if (activeLens === 'visitor' && vAnalysis) {
+    // 1b. LIVE REAL-TIME VISITOR IP & ROUTE TRAJECTORY (self route OR admin-only carpool members!)
+    if (activeLens === 'visitor' && vSubTab === 'members' && mOverlay) {
+      const upVec = new THREE.Vector3(0, 1, 0)
+      const zVec = new THREE.Vector3(0, 0, 1)
+
+      mOverlay.pins.forEach((pin, pIdx) => {
+        const pinHex = pin.online ? 0xfbbf24 : 0x38bdf8
+        const pos = latLonToVec3(pin.coords[0], pin.coords[1], GLOBE_RADIUS + 0.36)
+        const norm = pos.clone().normalize()
+
+        const ringMesh = new THREE.Mesh(
+          new THREE.RingGeometry(2.4, 3.1, 32),
+          new THREE.MeshBasicMaterial({
+            color: pinHex,
+            transparent: true,
+            opacity: 0.78,
+            side: THREE.DoubleSide,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          }),
+        )
+        ringMesh.position.copy(pos)
+        ringMesh.quaternion.setFromUnitVectors(zVec, norm)
+        group.add(ringMesh)
+        pulseRings.push({ mesh: ringMesh, baseScale: pin.online ? 1.15 : 0.95, phase: (pIdx * 0.23) % 1, speed: 0.5 })
+
+        const spireH = pin.online ? 10.6 : 8.2
+        const spireMesh = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.13, 0.36, spireH, 8),
+          new THREE.MeshBasicMaterial({
+            color: pinHex,
+            transparent: true,
+            opacity: 0.86,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          }),
+        )
+        spireMesh.position.copy(norm.clone().multiplyScalar(GLOBE_RADIUS + 0.3 + spireH * 0.5))
+        spireMesh.quaternion.setFromUnitVectors(upVec, norm)
+        group.add(spireMesh)
+
+        const tipMesh = new THREE.Mesh(
+          new THREE.SphereGeometry(0.55, 10, 10),
+          new THREE.MeshBasicMaterial({
+            color: 0xffffff,
+            transparent: true,
+            opacity: 0.94,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          }),
+        )
+        tipMesh.position.copy(norm.clone().multiplyScalar(GLOBE_RADIUS + 0.3 + spireH))
+        group.add(tipMesh)
+      })
+
+      mOverlay.arcs.forEach((arc, aIdx) => {
+        const distDeg = Math.hypot(arc.fromCoords[0] - arc.toCoords[0], arc.fromCoords[1] - arc.toCoords[1])
+        if (distDeg < 0.12) return
+        const liftScale = distDeg < 5 ? 1.45 : distDeg < 16 ? 1.18 : 1.06
+        const { points3d, surface3d } = buildGreatCircleArc(arc.fromCoords, arc.toCoords, 64, liftScale)
+        const curve = new THREE.CatmullRomCurve3(points3d)
+        const isClientLeg = arc.kind === 'client-to-landing'
+        const cStart = isClientLeg ? 0xfbbf24 : arc.online ? 0x10b981 : 0x38bdf8
+        const cMid = isClientLeg ? 0x34d399 : arc.online ? 0x34d399 : 0x60a5fa
+        const cEnd = isClientLeg ? 0x38bdf8 : 0x7dd3fc
+
+        const coreMat = createFlowingArcMaterial(cStart, {
+          colorMidHex: cMid,
+          colorEndHex: cEnd,
+          baseOpacity: arc.online ? 0.72 : 0.48,
+          pulseStrength: arc.online ? 1.3 : 0.75,
+          speed: arc.online ? 0.42 : 0.22,
+          phase: (aIdx * 0.19) % 1,
+          direction: 1,
+        })
+        shaderMats.push(coreMat)
+        group.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 64, arc.online ? 0.26 : 0.18, 8, false), coreMat))
+
+        group.add(
+          new THREE.Line(
+            new THREE.BufferGeometry().setFromPoints(surface3d),
+            new THREE.LineBasicMaterial({ color: cMid, transparent: true, opacity: 0.2, depthWrite: false }),
+          ),
+        )
+
+        const orbCount = arc.online ? (distDeg > 35 ? 10 : 7) : 4
+        const orbColor = new THREE.Color(cMid)
+        for (let k = 0; k < orbCount; k++) {
+          particleItems.push({
+            curvePts: points3d,
+            speed: arc.online ? 0.36 : 0.2,
+            phase: (k / orbCount + aIdx * 0.13) % 1,
+            dir: 1,
+            color: orbColor,
+          })
+        }
+      })
+    } else if (activeLens === 'visitor' && vAnalysis) {
       const upVec = new THREE.Vector3(0, 1, 0)
       const zVec = new THREE.Vector3(0, 0, 1)
       const hops = vAnalysis.hops
@@ -2095,7 +2246,21 @@ export function BackboneGlobe3D({
         apexElRef.current.style.opacity = vis ? '1' : '0'
       }
 
-      if (latestRef.current.lens === 'visitor' && latestRef.current.visitorAnalysis) {
+      if (latestRef.current.lens === 'visitor' && latestRef.current.visitorSubTab === 'members' && latestRef.current.memberOverlay) {
+        for (const pin of latestRef.current.memberOverlay.pins) {
+          const el = visitorPinElsRef.current.get(pin.id)
+          if (!el) continue
+          const spireTop = pin.online ? 11.2 : 8.8
+          const pt = latLonToVec3(pin.coords[0], pin.coords[1], GLOBE_RADIUS + spireTop)
+          const facing = pt.clone().normalize().dot(camDir) > 0.06
+          tmpVec.copy(pt).project(camera)
+          const ox = (tmpVec.x * 0.5 + 0.5) * cw
+          const oy = (-tmpVec.y * 0.5 + 0.5) * ch
+          const vis = facing && tmpVec.z < 1 && ox > 30 && ox < cw - 30 && oy > 24 && oy < ch - 24
+          el.style.transform = `translate3d(${ox.toFixed(1)}px, ${(oy - 14).toFixed(1)}px, 0) translate(-50%, -100%)`
+          el.style.opacity = vis ? '1' : '0'
+        }
+      } else if (latestRef.current.lens === 'visitor' && latestRef.current.visitorAnalysis) {
         const hops = latestRef.current.visitorAnalysis.hops
         for (const hop of hops) {
           const el = visitorPinElsRef.current.get(hop.id)
@@ -2262,7 +2427,7 @@ export function BackboneGlobe3D({
     rebuildDynamicGeometry()
   }, [
     graph, route, showAllFlow, cutIds, hoveredFiberId, hoveredStationId, hoveredHubCode,
-    selectedHubCode, fleetCurves, lens, visitorAnalysis,
+    selectedHubCode, fleetCurves, lens, visitorAnalysis, visitorSubTab, memberOverlay,
   ])
 
   const hoveredMarker = hoveredHubCode ? markers.find((m) => m.hub.code === hoveredHubCode && m.visible) ?? null : null
@@ -2331,11 +2496,18 @@ export function BackboneGlobe3D({
               <button
                 type="button"
                 className="bb-vp-mini-btn"
-                disabled={visitorLoading}
-                onClick={() => void runVisitorDetection(true, true)}
-                title="立即重新探测当前真实 IP 与所走线路"
+                disabled={visitorSubTab === 'members' ? adminMembersLoading : visitorLoading}
+                onClick={() => {
+                  if (visitorSubTab === 'members') {
+                    void fetchAdminMembers(includeSelfMembers)
+                  } else {
+                    void runVisitorDetection(true, true)
+                    if (adminMembers) void fetchAdminMembers(includeSelfMembers)
+                  }
+                }}
+                title={visitorSubTab === 'members' ? '刷新套餐成员实时访问数据' : '立即重新探测当前真实 IP 与所走线路'}
               >
-                {visitorLoading ? '探测中…' : '↻ 重测'}
+                {(visitorSubTab === 'members' ? adminMembersLoading : visitorLoading) ? '刷新中…' : '↻ 刷新'}
               </button>
               <button
                 type="button"
@@ -2349,7 +2521,192 @@ export function BackboneGlobe3D({
 
           {!visitorPanelCollapsed && (
             <>
-              {visitorError && !visitorTelemetry ? (
+              {adminMembers && (
+                <div className="bb-vp-subtabs" role="tablist" aria-label="访客视图切换">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={visitorSubTab === 'self'}
+                    className={visitorSubTab === 'self' ? 'is-active' : ''}
+                    onClick={() => setVisitorSubTab('self')}
+                  >
+                    本机线路
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={visitorSubTab === 'members'}
+                    className={visitorSubTab === 'members' ? 'is-active is-members' : ''}
+                    onClick={() => setVisitorSubTab('members')}
+                  >
+                    套餐成员
+                    <em className="bb-mono">
+                      {adminMembers.summary.online_now}/{adminMembers.summary.total_members}
+                    </em>
+                  </button>
+                </div>
+              )}
+
+              {visitorSubTab === 'members' && adminMembers ? (
+                <div className="bb-members-view">
+                  <div className="bb-vp-card bb-member-summary">
+                    <div className="bb-vp-row-top">
+                      <span className="bb-vp-kicker">
+                        {adminMembers.summary.package_names[0] || '套餐成员访问'} ·{' '}
+                        {adminMembers.access_level === 'admin' ? '管理员视角' : '脱敏公开'}
+                      </span>
+                      {adminMembers.access_level === 'admin' && (
+                        <button
+                          type="button"
+                          className={`bb-vp-switch bb-mono ${includeSelfMembers ? 'is-on' : ''}`}
+                          onClick={() => {
+                            setSelectedMemberUser(null)
+                            setIncludeSelfMembers((v) => !v)
+                          }}
+                          title="切换是否包含自己的管理员账号与本机 IP"
+                        >
+                          {includeSelfMembers ? '含本机' : '已排除本机'}
+                        </button>
+                      )}
+                    </div>
+                    <div className="bb-member-kpis bb-mono">
+                      <div>
+                        <span>当前在线</span>
+                        <strong className="is-ok">{adminMembers.summary.online_now} 人</strong>
+                      </div>
+                      <div>
+                        <span>今日活跃</span>
+                        <strong>{adminMembers.summary.active_today}/{adminMembers.summary.total_members}</strong>
+                      </div>
+                      <div>
+                        <span>今日合计</span>
+                        <strong>{formatBytesCompact(adminMembers.summary.today_bytes)}</strong>
+                      </div>
+                    </div>
+                    <div className="bb-vp-sub">
+                      点击下方成员卡片可在 3D 地球高亮其「来源城市 → 中转 → 落地」链路{selectedMemberUser ? '（再次点击恢复全部）' : ''}。
+                    </div>
+                  </div>
+
+                  <div className="bb-member-list">
+                    {adminMembers.members.length === 0 ? (
+                      <div className="bb-vp-sub">暂无其他套餐成员记录</div>
+                    ) : (
+                      adminMembers.members.map((m) => {
+                        const isSelected = selectedMemberUser === m.username
+                        const isAdminView = adminMembers.access_level === 'admin'
+                        const limitPct =
+                          m.traffic_limit_bytes > 0
+                            ? Math.min(100, Math.round((m.cycle_bytes / m.traffic_limit_bytes) * 100))
+                            : 0
+                        const dispName = isAdminView
+                          ? maskMemberUsername(m.nickname || m.username, maskOwnIp)
+                          : m.nickname || m.username
+                        return (
+                          <div
+                            key={m.username}
+                            className={`bb-vp-card bb-member-card ${m.online_now ? 'is-online' : ''} ${isSelected ? 'is-selected' : ''}`}
+                            onClick={() => {
+                              const nextSel = isSelected ? null : m.username
+                              setSelectedMemberUser(nextSel)
+                              if (nextSel) {
+                                const ov = buildMemberGlobeOverlay(adminMembers.members, nextSel, graph)
+                                if (ov.focusCoords) {
+                                  camStateRef.current.targetLon = ov.focusCoords[0] + 10
+                                  camStateRef.current.targetLat = Math.max(-52, Math.min(52, ov.focusCoords[1]))
+                                  camStateRef.current.velLon = 0
+                                  camStateRef.current.velLat = 0
+                                }
+                              }
+                            }}
+                          >
+                            <div className="bb-member-head">
+                              <div className="bb-member-id">
+                                <span className={`bb-member-dot ${m.online_now ? 'is-online' : m.active_today ? 'is-today' : ''}`} />
+                                <strong>{dispName}</strong>
+                                {m.is_self && <span className="bb-member-self-tag bb-mono">本机</span>}
+                                {m.online_now && <span className="bb-member-live-tag bb-mono">在线</span>}
+                              </div>
+                              <span className="bb-member-time bb-mono">{formatRelativeTime(m.last_seen)}</span>
+                            </div>
+
+                            <div className="bb-member-metrics bb-mono">
+                              <span>今日 <b>{formatBytesCompact(m.today_bytes)}</b></span>
+                              <span>
+                                周期 {formatBytesCompact(m.cycle_bytes)}
+                                {m.traffic_limit_bytes > 0 ? ` / ${formatBytesCompact(m.traffic_limit_bytes)}` : ''}
+                              </span>
+                              {m.peak_down_bps > 0 && <span>峰值 {formatSpeedCompact(m.peak_down_bps)}</span>}
+                            </div>
+
+                            {m.traffic_limit_bytes > 0 && (
+                              <div className="bb-member-bar" aria-hidden="true">
+                                <i style={{ width: `${Math.max(2, limitPct)}%` }} />
+                              </div>
+                            )}
+
+                            {m.active_routes.length > 0 && (
+                              <div className="bb-member-routes">
+                                {m.active_routes.slice(0, isSelected ? 6 : 2).map((rt, rIdx) => (
+                                  <button
+                                    key={`${rt.relay_name}-${rt.landing_name}-${rIdx}`}
+                                    type="button"
+                                    className="bb-member-route-chip bb-mono"
+                                    onClick={(e) => {
+                                      e.stopPropagation()
+                                      const st = graph.stations.find(
+                                        (s) => !s.virtual && (s.name === rt.landing_name || s.name.includes(rt.landing_name)),
+                                      )
+                                      if (st) {
+                                        onSelectHub(null)
+                                        onSelectStation(st.id)
+                                      }
+                                    }}
+                                  >
+                                    <span>{rt.relay_name} → {rt.landing_name}</span>
+                                    <em>{rt.hits}次</em>
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+
+                            {m.client_ips.length > 0 && (
+                              <div className="bb-member-ips">
+                                {m.client_ips.slice(0, isSelected ? 5 : 2).map((cip, cIdx) => {
+                                  const loc = [cip.country, cip.region, cip.city].filter(Boolean).join(' · ')
+                                  return (
+                                    <button
+                                      key={`${cip.ip}-${cip.server_name}-${cIdx}`}
+                                      type="button"
+                                      className="bb-member-ip-row bb-mono"
+                                      onClick={(e) => {
+                                        e.stopPropagation()
+                                        if (typeof cip.lon === 'number' && typeof cip.lat === 'number') {
+                                          camStateRef.current.targetLon = cip.lon + 10
+                                          camStateRef.current.targetLat = Math.max(-52, Math.min(52, cip.lat))
+                                          camStateRef.current.velLon = 0
+                                          camStateRef.current.velLat = 0
+                                        }
+                                      }}
+                                    >
+                                      <span className="bb-member-ip-addr">
+                                        {isAdminView ? formatMaskedIpDisplay(cip.ip, maskOwnIp) : cip.ip}
+                                      </span>
+                                      <span className="bb-member-ip-loc">
+                                        {loc || '外部来源'}{cip.isp ? ` · ${cip.isp}` : ''} → {cip.server_name} ({cip.hits}次)
+                                      </span>
+                                    </button>
+                                  )
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        )
+                      })
+                    )}
+                  </div>
+                </div>
+              ) : visitorError && !visitorTelemetry ? (
                 <div className="bb-vp-error">
                   实时探测失败：{visitorError}
                 </div>
@@ -2505,22 +2862,40 @@ export function BackboneGlobe3D({
 
       {/* AoBoBo-Style Precision Surface-Projected Constellation Markers & Luxury Tooltips */}
       <div className="bb-3d-badges" aria-label="全球节点星簇与三网优化光缆">
-        {/* Live Visitor Route 3D Floating Pins (Direct Origin / Real Access Exit / CF Edge PoP) */}
-        {lens === 'visitor' &&
-          pinnedVisitorHops.map((hop) => (
-            <div
-              key={hop.id}
-              ref={(el) => {
-                if (el) visitorPinElsRef.current.set(hop.id, el)
-                else visitorPinElsRef.current.delete(hop.id)
-              }}
-              className={`bb-visitor-pin is-${hop.role} bb-mono`}
-            >
-              <i />
-              <strong>{hop.label}</strong>
-              {hop.ms != null && <span>{hop.ms}ms</span>}
-            </div>
-          ))}
+        {/* Live Visitor Route 3D Floating Pins (Self route OR Admin carpool member source cities) */}
+        {lens === 'visitor' && visitorSubTab === 'members' && memberOverlay
+          ? memberOverlay.pins.map((pin) => (
+              <div
+                key={pin.id}
+                ref={(el) => {
+                  if (el) visitorPinElsRef.current.set(pin.id, el)
+                  else visitorPinElsRef.current.delete(pin.id)
+                }}
+                className="bb-visitor-pin is-direct-origin bb-mono"
+              >
+                <i />
+                <strong>
+                  {adminMembers?.access_level === 'admin' && maskOwnIp
+                    ? `${maskMemberUsername(pin.label.split(' · ')[0], true)}${pin.label.includes(' · ') ? ` · ${pin.label.split(' · ').slice(1).join(' · ')}` : ''}`
+                    : pin.label}
+                </strong>
+              </div>
+            ))
+          : lens === 'visitor' &&
+            pinnedVisitorHops.map((hop) => (
+              <div
+                key={hop.id}
+                ref={(el) => {
+                  if (el) visitorPinElsRef.current.set(hop.id, el)
+                  else visitorPinElsRef.current.delete(hop.id)
+                }}
+                className={`bb-visitor-pin is-${hop.role} bb-mono`}
+              >
+                <i />
+                <strong>{hop.label}</strong>
+                {hop.ms != null && <span>{hop.ms}ms</span>}
+              </div>
+            ))}
 
         {/* Mid-Air Tri-Carrier Spectrum Pill — shows ALL 3 carrier routes (电 / 联 / 移) cleanly! */}
         {lens === 'routing' && apexTag && apexTag.visible && (
@@ -2636,6 +3011,9 @@ export function BackboneGlobe3D({
                 <span className="aob-label-city">{m.hub.cityZh}</span>
                 {lens === 'routing' && isMulti && <em className="bb-mono">{m.hub.realCount}</em>}
                 {lens === 'visitor' && (() => {
+                  if (visitorSubTab === 'members' && memberOverlay?.activeHubCodes.has(m.hub.code)) {
+                    return <em className="bb-mono aob-lens-tag is-ok">成员活跃</em>
+                  }
                   const isHit = visitorAnalysis?.matchedStation?.code === m.hub.code
                   if (isHit) return <em className="bb-mono aob-lens-tag is-ok">当前出口</em>
                   return isMulti ? <em className="bb-mono">{m.hub.realCount}</em> : null

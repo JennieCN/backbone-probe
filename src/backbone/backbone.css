@@ -7673,3 +7673,328 @@ html.theme-backbone .mini-detail {
   background: #0284c7;
   box-shadow: 0 0 10px rgba(2, 132, 199, 0.45);
 }
+
+/* Admin-only Carpool Member Activity Tab inside Visitor Lens Panel */
+.bb-vp-subtabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 9px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+}
+
+.bb-vp-subtabs button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: rgba(148, 163, 184, 0.88);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.bb-vp-subtabs button:hover {
+  color: #f1f5f9;
+}
+
+.bb-vp-subtabs button.is-active {
+  background: rgba(56, 189, 248, 0.2);
+  color: #7dd3fc;
+}
+
+.bb-vp-subtabs button.is-active.is-members {
+  background: rgba(16, 185, 129, 0.22);
+  color: #6ee7b7;
+}
+
+.bb-vp-subtabs button em {
+  font-style: normal;
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.65);
+  color: inherit;
+}
+
+.bb-members-view,
+.bb-member-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.bb-member-kpis {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin: 6px 0 4px;
+}
+
+.bb-member-kpis > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px 6px;
+  border-radius: 7px;
+  background: rgba(15, 23, 42, 0.62);
+  border: 1px solid rgba(148, 163, 184, 0.12);
+}
+
+.bb-member-kpis span {
+  font-size: 9.5px;
+  color: rgba(148, 163, 184, 0.8);
+}
+
+.bb-member-kpis strong {
+  font-size: 11.5px;
+  color: #f8fafc;
+}
+
+.bb-member-kpis strong.is-ok {
+  color: #6ee7b7;
+}
+
+.bb-member-card {
+  cursor: pointer;
+  transition: border-color 0.16s ease, background 0.16s ease;
+}
+
+.bb-member-card:hover {
+  border-color: rgba(56, 189, 248, 0.36);
+}
+
+.bb-member-card.is-online {
+  border-color: rgba(52, 211, 153, 0.32);
+}
+
+.bb-member-card.is-selected {
+  border-color: rgba(251, 191, 36, 0.72);
+  background: rgba(30, 41, 59, 0.82);
+}
+
+.bb-member-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.bb-member-id {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.bb-member-id strong {
+  font-size: 12px;
+  color: #f8fafc;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bb-member-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: rgba(148, 163, 184, 0.45);
+  flex: none;
+}
+
+.bb-member-dot.is-today {
+  background: #38bdf8;
+}
+
+.bb-member-dot.is-online {
+  background: #34d399;
+  box-shadow: 0 0 8px rgba(52, 211, 153, 0.85);
+}
+
+.bb-member-live-tag,
+.bb-member-self-tag {
+  font-size: 9px;
+  padding: 1px 5px;
+  border-radius: 999px;
+}
+
+.bb-member-live-tag {
+  background: rgba(16, 185, 129, 0.2);
+  color: #6ee7b7;
+}
+
+.bb-member-self-tag {
+  background: rgba(251, 191, 36, 0.2);
+  color: #fde68a;
+}
+
+.bb-member-time {
+  font-size: 10px;
+  color: rgba(148, 163, 184, 0.78);
+  flex: none;
+}
+
+.bb-member-metrics {
+  margin-top: 4px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 10px;
+  color: rgba(148, 163, 184, 0.88);
+}
+
+.bb-member-metrics b {
+  color: #7dd3fc;
+}
+
+.bb-member-bar {
+  margin-top: 5px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.16);
+  overflow: hidden;
+}
+
+.bb-member-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #34d399, #38bdf8);
+}
+
+.bb-member-routes,
+.bb-member-ips {
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.bb-member-route-chip {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 7px;
+  border-radius: 6px;
+  border: 1px solid rgba(52, 211, 153, 0.22);
+  background: rgba(6, 78, 59, 0.24);
+  color: #a7f3d0;
+  font-size: 10px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.bb-member-route-chip:hover {
+  border-color: rgba(52, 211, 153, 0.5);
+  background: rgba(6, 78, 59, 0.42);
+}
+
+.bb-member-route-chip span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bb-member-route-chip em {
+  font-style: normal;
+  flex: none;
+  color: rgba(167, 243, 208, 0.78);
+}
+
+.bb-member-ip-row {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 7px;
+  border-radius: 6px;
+  border: 1px solid rgba(251, 191, 36, 0.24);
+  background: rgba(120, 53, 15, 0.22);
+  color: #fde68a;
+  font-size: 10px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.bb-member-ip-row:hover {
+  border-color: rgba(251, 191, 36, 0.52);
+  background: rgba(120, 53, 15, 0.38);
+}
+
+.bb-member-ip-addr {
+  font-weight: 600;
+  color: #fef3c7;
+}
+
+.bb-member-ip-loc {
+  font-size: 9.5px;
+  color: rgba(253, 230, 138, 0.82);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bb-root.bb-light .bb-vp-subtabs {
+  background: rgba(15, 23, 42, 0.06);
+  border-color: rgba(15, 23, 42, 0.12);
+}
+
+.bb-root.bb-light .bb-vp-subtabs button {
+  color: #475569;
+}
+
+.bb-root.bb-light .bb-vp-subtabs button.is-active {
+  background: #ffffff;
+  color: #0284c7;
+}
+
+.bb-root.bb-light .bb-vp-subtabs button.is-active.is-members {
+  background: #ffffff;
+  color: #059669;
+}
+
+.bb-root.bb-light .bb-member-kpis > div {
+  background: #f8fafc;
+  border-color: rgba(15, 23, 42, 0.1);
+}
+
+.bb-root.bb-light .bb-member-kpis strong,
+.bb-root.bb-light .bb-member-id strong {
+  color: #0f172a;
+}
+
+.bb-root.bb-light .bb-member-card.is-selected {
+  background: #fffbeb;
+  border-color: #d97706;
+}
+
+.bb-root.bb-light .bb-member-route-chip {
+  background: rgba(5, 150, 105, 0.1);
+  border-color: rgba(5, 150, 105, 0.28);
+  color: #047857;
+}
+
+.bb-root.bb-light .bb-member-ip-row {
+  background: rgba(217, 119, 6, 0.1);
+  border-color: rgba(217, 119, 6, 0.28);
+  color: #92400e;
+}
+
+.bb-root.bb-light .bb-member-ip-addr {
+  color: #78350f;
+}
+
+.bb-root.bb-light .bb-member-ip-loc {
+  color: #b45309;
+}
