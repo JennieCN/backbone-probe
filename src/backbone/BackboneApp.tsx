@@ -8,8 +8,10 @@ import {
   Eye,
   EyeOff,
   Globe,
+  LayoutGrid,
   Map as MapIcon,
   Minus,
+  Moon,
   Network,
   PanelRight,
   Plus,
@@ -19,17 +21,30 @@ import {
   Search,
   ShieldAlert,
   Sparkles,
+  Sun,
   X,
 } from 'lucide-react'
 import type { ProbePayload, ThemeName } from '../types'
 import { ThemeSelect } from '../ThemePicker'
 import { PasskeyLogin } from '../PasskeyLogin'
-import { getThemeOverride } from '../use-probe'
+import { ProviderLogo } from '../ProviderLogo'
+import { applyAppearance, getThemeOverride } from '../use-probe'
 import { openServerDetail } from '../server-detail-route'
 import { BackboneMap, type BackboneFocusTarget, type BackboneProjectionMode } from './BackboneMap'
 import { BackboneGlobe3D } from './BackboneGlobe3D'
 import { BackboneOrbitRadar } from './BackboneOrbitRadar'
 import { BackboneTopology } from './BackboneTopology'
+import { BackboneFleetOverview, type FleetOverviewTab } from './BackboneFleetOverview'
+import {
+  BACKBONE_COLOR_KEY,
+  BACKBONE_LANG_KEY,
+  BackboneUiContext,
+  makeTranslator,
+  readBackboneColorMode,
+  readBackboneLang,
+  type BackboneColorMode,
+  type BackboneLang,
+} from './backbone-i18n'
 import {
   buildBackboneGraph,
   computeActiveRoute,
@@ -52,7 +67,7 @@ import {
 import '../mini/mini.css'
 import './backbone.css'
 
-type BackboneViewMode = BackboneProjectionMode | 'topology' | 'radar'
+type BackboneViewMode = BackboneProjectionMode | 'topology' | 'radar' | 'overview'
 type FleetCategoryFilter = 'all' | 'relay' | 'residential' | 'landing' | 'offline'
 type FleetSortKey = 'default' | 'ping' | 'flow' | 'cpu'
 
@@ -61,9 +76,10 @@ const PROJECTION_PREF_KEY = 'jiwo-backbone-projection'
 function readProjectionPref(): BackboneViewMode {
   try {
     const q = new URLSearchParams(window.location.search).get('view')
-    if (q === '3d' || q === '2d' || q === 'topology' || q === 'radar') return q
+    if (q === '3d' || q === '2d' || q === 'topology' || q === 'radar' || q === 'overview') return q
     const v = localStorage.getItem(PROJECTION_PREF_KEY)
-    if (v === '2d' || v === 'topology' || v === 'radar') return v
+    if (v === '3d' || v === '2d' || v === 'topology' || v === 'radar' || v === 'overview') return v
+    if (typeof window !== 'undefined' && window.innerWidth < 760) return 'overview'
     return '3d'
   } catch {
     return '3d'
@@ -116,16 +132,46 @@ function formatClockUtc8(): string {
 export default function BackboneApp({
   data,
   error,
+  updatedAt,
+  fromSnapshot,
   onThemeChange,
 }: {
   data: ProbePayload
   error?: string
+  updatedAt?: number
+  fromSnapshot?: boolean
   onThemeChange: (name: ThemeName | null) => void
 }) {
   const graph = useMemo(() => buildBackboneGraph(data), [data])
   const searchInputRef = useRef<HTMLInputElement>(null)
 
   const [mode, setMode] = useState<BackboneViewMode>(readProjectionPref)
+  const [overviewTab, setOverviewTab] = useState<FleetOverviewTab>('nodes')
+  const [lang, setLangState] = useState<BackboneLang>(readBackboneLang)
+  const [colorMode, setColorModeState] = useState<BackboneColorMode>(readBackboneColorMode)
+
+  const setLang = (next: BackboneLang) => {
+    setLangState(next)
+    try { localStorage.setItem(BACKBONE_LANG_KEY, next) } catch { /* ignore */ }
+    window.dispatchEvent(new Event('backbone-ui-change'))
+  }
+
+  const setColorMode = (next: BackboneColorMode) => {
+    setColorModeState(next)
+    try { localStorage.setItem(BACKBONE_COLOR_KEY, next) } catch { /* ignore */ }
+    applyAppearance()
+    window.dispatchEvent(new Event('backbone-ui-change'))
+  }
+
+  const t = useMemo(() => makeTranslator(lang), [lang])
+  const uiCtx = useMemo(
+    () => ({ lang, setLang, colorMode, setColorMode, t }),
+    [lang, colorMode, t],
+  )
+
+  useEffect(() => {
+    applyAppearance()
+  }, [colorMode])
   const [zoom, setZoom] = useState(() => {
     try {
       const f = new URLSearchParams(window.location.search).get('focus')
@@ -199,6 +245,11 @@ export default function BackboneApp({
       const inInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT'
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
+        if (mode === 'overview') {
+          const inp = document.querySelector<HTMLInputElement>('.bfo-search input')
+          inp?.focus()
+          return
+        }
         if (mode === 'topology') setMode('3d')
         setFleetOpen(true)
         requestAnimationFrame(() => searchInputRef.current?.focus())
@@ -206,6 +257,11 @@ export default function BackboneApp({
       }
       if (!inInput && e.key === '/') {
         e.preventDefault()
+        if (mode === 'overview') {
+          const inp = document.querySelector<HTMLInputElement>('.bfo-search input')
+          inp?.focus()
+          return
+        }
         if (mode === 'topology') setMode('3d')
         setFleetOpen(true)
         requestAnimationFrame(() => searchInputRef.current?.focus())
@@ -381,45 +437,61 @@ export default function BackboneApp({
 
   const selectedStation = selectedStationId ? graph.stationMap.get(selectedStationId) ?? null : null
   const selectedHub = selectedHubCode ? graph.hubMap.get(selectedHubCode) ?? null : null
-  const title = privacyMode ? 'OPTICAL-OPS' : (data.title?.trim() || 'MMWX Fiber Atlas')
+  const title = privacyMode ? 'OPTICAL-OPS' : (data.title?.trim() || 'Backbone Atlas')
+  const isMapStage = mode === '3d' || mode === '2d'
 
   return (
-    <div className={`bb-root bb-mission-layout ${mode === 'topology' ? 'is-topology' : ''}`}>
+    <BackboneUiContext.Provider value={uiCtx}>
+    <div className={`bb-root bb-mission-layout ${mode === 'topology' ? 'is-topology' : ''} ${mode === 'overview' ? 'is-overview' : ''} ${colorMode === 'light' ? 'bb-light' : ''}`}>
       {/* ============================================================
           COMMANDER MISSION OPS TOP HEADER BAR (48px Unified Single Row)
           ============================================================ */}
       <header className="bb-ops-bar">
         <div className="bb-ops-left">
           <div className="bb-ops-brand">
-            <span className={`bb-ops-beacon ${cutIds.size > 0 ? 'is-sandbox' : ''}`} />
-            <h1 className="bb-ops-title">Global Optical Backbone</h1>
-            <span className="bb-ops-site">{title}</span>
+            {!privacyMode && data.logo ? (
+              <img className="bb-ops-logo" src={data.logo} alt="" />
+            ) : (
+              <span className={`bb-ops-beacon ${cutIds.size > 0 ? 'is-sandbox' : ''}`} />
+            )}
+            <h1 className="bb-ops-title">{!privacyMode && data.title?.trim() ? data.title.trim() : t('brandFallback')}</h1>
+            <span className="bb-ops-site">{!privacyMode && data.title?.trim() ? t('brandFallback') : title}</span>
           </div>
 
-          <div className="bb-seg" role="group" aria-label="视图切换">
+          <div className="bb-seg" role="group" aria-label={lang === 'en' ? 'View Mode' : '视图切换'}>
             <button type="button" className={mode === '3d' ? 'is-active' : ''} onClick={() => handleModeChange('3d')}>
               <Globe size={12} />
-              <span>3D 球体</span>
+              <span>{t('view3d')}</span>
             </button>
             <button type="button" className={mode === 'radar' ? 'is-active' : ''} onClick={() => handleModeChange('radar')}>
               <Radio size={12} />
-              <span>星环雷达</span>
+              <span>{t('viewRadar')}</span>
             </button>
             <button type="button" className={mode === '2d' ? 'is-active' : ''} onClick={() => handleModeChange('2d')}>
               <MapIcon size={12} />
-              <span>2D 平面</span>
+              <span>{t('view2d')}</span>
             </button>
             <button type="button" className={mode === 'topology' ? 'is-active' : ''} onClick={() => handleModeChange('topology')}>
               <Network size={12} />
-              <span>链路星图</span>
+              <span>{t('viewTopology')}</span>
+            </button>
+            <button type="button" className={mode === 'overview' ? 'is-active' : ''} onClick={() => handleModeChange('overview')}>
+              <LayoutGrid size={12} />
+              <span>{t('viewOverview')}</span>
             </button>
           </div>
         </div>
 
         {/* Center Live Mission Telemetry Strip (Commander style) */}
         <div className="bb-ops-center bb-mono">
-          <span className={`bb-ops-status ${cutIds.size > 0 ? 'is-sandbox' : ''}`}>
-            {cutIds.size > 0 ? `SANDBOX · ${cutIds.size} CUT` : 'ALL NOMINAL'}
+          <span className={`bb-ops-status ${cutIds.size > 0 || error ? 'is-sandbox' : ''}`}>
+            {error
+              ? 'RECONNECTING'
+              : fromSnapshot
+                ? 'SNAPSHOT CACHE'
+                : cutIds.size > 0
+                  ? `SANDBOX · ${cutIds.size} CUT`
+                  : 'ALL NOMINAL'}
           </span>
           <span className="bb-ops-div">·</span>
           <span>
@@ -441,7 +513,7 @@ export default function BackboneApp({
 
         {/* Right Controls: Compact Toggles + Route Capsule + Theme */}
         <div className="bb-ops-right">
-          {mode !== 'topology' && (
+          {mode !== 'topology' && mode !== 'overview' && (
             <>
               <button
                 type="button"
@@ -478,14 +550,33 @@ export default function BackboneApp({
 
           <button
             type="button"
+            className="bb-ops-icon-btn"
+            title={colorMode === 'dark' ? t('colorLight') : t('colorDark')}
+            aria-label={colorMode === 'dark' ? t('colorLight') : t('colorDark')}
+            onClick={() => setColorMode(colorMode === 'dark' ? 'light' : 'dark')}
+          >
+            {colorMode === 'dark' ? <Sun size={13} /> : <Moon size={13} />}
+          </button>
+
+          <button
+            type="button"
+            className="bb-ops-icon-btn bb-lang-btn bb-mono"
+            title={lang === 'zh' ? 'Switch to English' : '切换中文'}
+            onClick={() => setLang(lang === 'zh' ? 'en' : 'zh')}
+          >
+            {t('langSwitch')}
+          </button>
+
+          <button
+            type="button"
             className={`bb-ops-icon-btn ${privacyMode ? 'is-privacy' : ''}`}
-            title={privacyMode ? '隐私脱敏已开启（点击恢复真实节点名）' : '一键隐私脱敏模式（截图分享隐藏真实商家与节点名）'}
+            title={privacyMode ? t('privacyOn') : t('privacyOff')}
             onClick={() => setPrivacyMode((v) => !v)}
           >
             <EyeOff size={13} />
           </button>
 
-          {mode !== 'topology' && (
+          {mode !== 'topology' && mode !== 'overview' && (
             <button
               type="button"
               className={`bb-ops-icon-btn ${fleetOpen ? 'is-active' : ''}`}
@@ -497,6 +588,7 @@ export default function BackboneApp({
           )}
 
           {/* Route Endpoint Selector Pill */}
+          {mode !== 'overview' && (
           <div className="bb-route-wrap">
             <button
               type="button"
@@ -578,23 +670,32 @@ export default function BackboneApp({
               </div>
             )}
           </div>
+          )}
 
           <ThemeSelect value={getThemeOverride()} onChange={onThemeChange} />
           {!data.block_login && <PasskeyLogin />}
         </div>
       </header>
 
-      {error && <div className="bb-ops-error">{error}</div>}
+      {error && updatedAt === undefined && <div className="bb-ops-error">{error}</div>}
 
       {/* ============================================================
-          MAIN SPLIT WORKSPACE: Left Stage (3D/2D/Topology) + Right FLEET STATUS Stream
+          MAIN SPLIT WORKSPACE: Left Stage (3D/2D/Topology/Overview) + Right FLEET STATUS Stream
           ============================================================ */}
       <div className="bb-workspace-split">
         <main className="bb-stage-area">
-          {mode === 'topology' ? (
+          {mode === 'overview' ? (
+            <BackboneFleetOverview
+              key={overviewTab}
+              data={data}
+              privacyMode={privacyMode}
+              initialTab={overviewTab}
+            />
+          ) : mode === 'topology' ? (
             <BackboneTopology
               graph={graph}
               route={route}
+              forward={data.forward}
               cutIds={cutIds}
               showAllFlow={showAllFlow}
               privacyMode={privacyMode}
@@ -603,6 +704,10 @@ export default function BackboneApp({
               onSetFrom={setFromId}
               onSetTo={setToId}
               onToggleCut={toggleCut}
+              onOpenForwardMonitor={() => {
+                setOverviewTab('forward')
+                handleModeChange('overview')
+              }}
             />
           ) : mode === 'radar' ? (
             <BackboneOrbitRadar
@@ -698,7 +803,7 @@ export default function BackboneApp({
           )}
 
           {/* Subtle Optical Spectrum Legend (top-left of 3D/2D stage) */}
-          {mode !== 'topology' && mode !== 'radar' && (
+          {isMapStage && (
             <div className="bb-stage-legend">
               <span><i style={{ background: '#38bdf8' }} />电 CN2 GIA</span>
               <span><i style={{ background: '#a78bfa' }} />联 9929/10099</span>
@@ -709,7 +814,7 @@ export default function BackboneApp({
           )}
 
           {/* BOTTOM-LEFT HUD inside stage: Hero Latency + Velocity Sparkline + Traceroute */}
-          {mode !== 'topology' && mode !== 'radar' && (
+          {isMapStage && (
             <aside className="bb-hud-bl bb-stage-bl" aria-label="路由遥测与逐跳追踪">
               <div className="bb-hero-metric">
                 {route.reachable ? (
@@ -820,7 +925,7 @@ export default function BackboneApp({
           )}
 
           {/* Outage Sandbox Scenarios Popover (opened cleanly from bottom bar) */}
-          {mode !== 'topology' && scenariosOpen && (
+          {mode !== 'topology' && mode !== 'overview' && scenariosOpen && (
             <div className="bb-scenarios-popover" role="dialog" aria-label="故障演练沙盘">
               <div className="bb-pop-head">
                 <span>本地断缆沙盘演练（不影响线上）</span>
@@ -853,7 +958,7 @@ export default function BackboneApp({
           )}
 
           {/* Regional Hub Breakdown Card (clicking a multi-server city on the 3D globe) */}
-          {selectedHub && (
+          {mode !== 'overview' && selectedHub && (
             <HubClusterCard
               hub={selectedHub}
               cutIds={cutIds}
@@ -869,7 +974,7 @@ export default function BackboneApp({
           )}
 
           {/* Single Station Action Card */}
-          {selectedStation && mode !== 'radar' && (
+          {mode !== 'overview' && selectedStation && mode !== 'radar' && (
             <StationActionCard
               station={selectedStation}
               isCut={cutIds.has(selectedStation.id)}
@@ -887,7 +992,7 @@ export default function BackboneApp({
         {/* ============================================================
             COMMANDER PERSISTENT RIGHT `FLEET STATUS` LIVE STREAM SIDEBAR
             ============================================================ */}
-        {mode !== 'topology' && fleetOpen && (
+        {mode !== 'topology' && mode !== 'overview' && fleetOpen && (
           <aside className="bb-fleet-sidebar" aria-label="FLEET STATUS 实时机群侧栏">
             <div className="bb-fs-head">
               <div className="bb-fs-title">
@@ -978,6 +1083,13 @@ export default function BackboneApp({
                     <div className="bb-fs-row-top">
                       <i className={`bb-dot ${down ? 'is-down' : 'is-up'}`} />
                       <span className="bb-fs-flag">{countryFlag(station.country)}</span>
+                      {!privacyMode && station.server?.provider_logo && (
+                        <ProviderLogo
+                          path={station.server.provider_logo}
+                          name={station.providerName}
+                          size={14}
+                        />
+                      )}
                       <strong title={displayStationFullName(station, privacyMode, idx)}>
                         {displayStationName(station, privacyMode, idx)}
                       </strong>
@@ -1050,7 +1162,7 @@ export default function BackboneApp({
       {/* ============================================================
           COMMANDER BOTTOM `LIVE FEED` & CORRIDOR CONTROL BAR (36px)
           ============================================================ */}
-      {mode !== 'topology' && (
+      {mode !== 'topology' && mode !== 'overview' && (
         <footer className="bb-feed-bar">
           <div className="bb-feed-left">
             <span className={`bb-feed-tag bb-mono ${cutIds.size > 0 ? 'is-sandbox' : ''}`}>
@@ -1145,7 +1257,28 @@ export default function BackboneApp({
           </div>
         </footer>
       )}
+
+      {/* Mobile-First Bottom Navigation Bar (shown on <= 760px viewports) */}
+      <nav className="bb-mobile-nav" aria-label={lang === 'en' ? 'Mobile Navigation' : '移动端视图切换'}>
+        <button type="button" className={mode === 'overview' ? 'is-active' : ''} onClick={() => handleModeChange('overview')}>
+          <LayoutGrid size={16} />
+          <span>{t('viewOverview')}</span>
+        </button>
+        <button type="button" className={mode === '3d' ? 'is-active' : ''} onClick={() => handleModeChange('3d')}>
+          <Globe size={16} />
+          <span>{t('view3d')}</span>
+        </button>
+        <button type="button" className={mode === 'radar' ? 'is-active' : ''} onClick={() => handleModeChange('radar')}>
+          <Radio size={16} />
+          <span>{t('viewRadar')}</span>
+        </button>
+        <button type="button" className={mode === 'topology' ? 'is-active' : ''} onClick={() => handleModeChange('topology')}>
+          <Network size={16} />
+          <span>{t('viewTopology')}</span>
+        </button>
+      </nav>
     </div>
+    </BackboneUiContext.Provider>
   )
 }
 

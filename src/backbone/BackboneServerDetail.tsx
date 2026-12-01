@@ -3,16 +3,20 @@ import {
   Activity,
   ArrowDown,
   ArrowUp,
+  BarChart3,
   ChevronLeft,
   ChevronRight,
   Clock,
   Cpu,
+  ExternalLink,
   Globe,
   HardDrive,
+  HeartPulse,
   MemoryStick,
   Network,
   Server,
   ShieldCheck,
+  Wallet,
   Wifi,
   X,
 } from 'lucide-react'
@@ -25,6 +29,13 @@ import { effectiveProbeRange, probeBucketLabel, probeRangeBucketSec, type ProbeR
 import { useProbeRange } from '../use-probe-range'
 import { useNetworkSpeed } from '../use-network-speed'
 import { selectTriIspPingSeries } from './telemetry-widgets'
+import { ProviderLogo } from '../ProviderLogo'
+import { computeMonthlyTrafficCost, computeRemainingValue, formatMoney } from '../value'
+import { CYCLE_LABELS, CYCLE_MONTHS, expiryTimestamp, isPermanent, renewalPriceCny } from '../renewal'
+import { serverHealth } from '../server-health'
+import { connectionTrendRows, systemTrendRows, type SystemSeries } from '../mini/mini-trends'
+import { DailyTrafficBars } from './BackboneFleetOverview'
+import { makeTranslator, readBackboneColorMode, readBackboneLang } from './backbone-i18n'
 
 interface BackboneServerDetailProps {
   servers: ProbeServer[]
@@ -939,6 +950,185 @@ function UnlockMatrix({ unlocks }: { unlocks?: ProbeUnlock[] }) {
   )
 }
 
+/** Interactive System Load & TCP/UDP Connections History Chart powered by `/api/series?metric=system` */
+function SystemLoadHistoryChart({ serverIndex, lang }: { serverIndex: number; lang: 'zh' | 'en' }) {
+  const t = makeTranslator(lang)
+  const { options } = useProbeRange()
+  const [pickedRange, setPickedRange] = useState<ProbeRange>('24h')
+  const range = effectiveProbeRange(pickedRange, options)
+  const [metric, setMetric] = useState<'cpu' | 'mem' | 'disk' | 'connections'>('cpu')
+  const [loading, setLoading] = useState(true)
+  const [series, setSeries] = useState<SystemSeries>({})
+  const [bucketSec, setBucketSec] = useState(300)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    setLoading(true)
+    void fetch(`/api/series?server=${serverIndex}&range=${range}&metric=system`, {
+      cache: 'no-store',
+      signal: controller.signal,
+    })
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`)
+        return (await res.json()) as { success?: boolean; bucket_sec?: number; series?: SystemSeries }
+      })
+      .then((payload) => {
+        if (controller.signal.aborted) return
+        setSeries(payload.series || {})
+        setBucketSec(payload.bucket_sec && payload.bucket_sec > 0 ? payload.bucket_sec : probeRangeBucketSec(range))
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setSeries({})
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false)
+      })
+    return () => controller.abort()
+  }, [serverIndex, range])
+
+  const chart = useMemo(() => {
+    const rows =
+      metric === 'connections'
+        ? connectionTrendRows(series, bucketSec)
+        : systemTrendRows(
+            metric === 'cpu'
+              ? { cpu_pct: series.cpu_pct }
+              : metric === 'mem'
+                ? { mem_used: series.mem_used, mem_total: series.mem_total }
+                : { disk_used: series.disk_used, disk_total: series.disk_total },
+          )
+    if (!rows.length) return null
+    const W = 560
+    const H = 136
+    const padL = 38
+    const padR = 12
+    const padT = 12
+    const padB = 22
+    const plotW = W - padL - padR
+    const plotH = H - padT - padB
+
+    const keys = metric === 'connections' ? (['tcp', 'udp'] as const) : ([metric] as const)
+    const vals = rows.flatMap((r) => keys.map((k) => r[k]).filter((v): v is number => typeof v === 'number' && Number.isFinite(v)))
+    if (!vals.length) return null
+    const maxY = metric === 'connections' ? Math.max(10, Math.ceil(Math.max(...vals) * 1.15)) : 100
+    const minTs = rows[0].ts
+    const maxTs = Math.max(minTs + 1, rows[rows.length - 1].ts)
+
+    const buildLine = (key: string) => {
+      const pts = rows.map((r) => {
+        const v = r[key]
+        const x = padL + ((r.ts - minTs) / (maxTs - minTs)) * plotW
+        const valid = typeof v === 'number' && Number.isFinite(v)
+        const y = valid ? padT + (1 - Math.min(maxY, Math.max(0, v)) / maxY) * plotH : padT + plotH
+        return { x, y, valid }
+      })
+      return buildSegmentedBezier(pts).line
+    }
+
+    const lines =
+      metric === 'connections'
+        ? [
+            { key: 'tcp', label: 'TCP', color: '#38bdf8', d: buildLine('tcp') },
+            { key: 'udp', label: 'UDP', color: '#a78bfa', d: buildLine('udp') },
+          ]
+        : [
+            {
+              key: metric,
+              label: metric === 'cpu' ? 'CPU %' : metric === 'mem' ? 'RAM %' : 'Disk %',
+              color: metric === 'cpu' ? '#38bdf8' : metric === 'mem' ? '#a78bfa' : '#34d399',
+              d: buildLine(metric),
+            },
+          ]
+
+    const latest = vals[vals.length - 1]
+    const peak = Math.max(...vals)
+    const avg = vals.reduce((a, b) => a + b, 0) / vals.length
+    const multiDay = range.endsWith('d')
+    return {
+      W,
+      H,
+      padL,
+      padR,
+      padT,
+      padB,
+      plotW,
+      plotH,
+      maxY,
+      lines,
+      latest,
+      peak,
+      avg,
+      startLabel: formatTs(minTs, multiDay),
+      midLabel: formatTs(Math.round((minTs + maxTs) / 2), multiDay),
+      endLabel: formatTs(maxTs, multiDay),
+    }
+  }, [series, metric, bucketSec, range])
+
+  const unit = metric === 'connections' ? '' : '%'
+
+  return (
+    <div className="bsd-sys-chart">
+      <div className="bsd-sys-controls">
+        <div className="bfo-seg-pills">
+          <button type="button" className={metric === 'cpu' ? 'is-active' : ''} onClick={() => setMetric('cpu')}>{t('cpu')}</button>
+          <button type="button" className={metric === 'mem' ? 'is-active' : ''} onClick={() => setMetric('mem')}>{t('mem')}</button>
+          <button type="button" className={metric === 'disk' ? 'is-active' : ''} onClick={() => setMetric('disk')}>{t('disk')}</button>
+          <button type="button" className={metric === 'connections' ? 'is-active' : ''} onClick={() => setMetric('connections')}>{t('conns')}</button>
+        </div>
+        <div className="bfo-seg-pills">
+          {options.map((opt) => (
+            <button
+              key={opt.key}
+              type="button"
+              className={range === opt.key ? 'is-active' : ''}
+              onClick={() => setPickedRange(opt.key)}
+            >
+              {opt.key}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {loading && !chart ? (
+        <div className="bsd-empty-inline">Loading…</div>
+      ) : !chart ? (
+        <div className="bsd-empty-inline">{t('noSysHistory')}</div>
+      ) : (
+        <>
+          <div className="bsd-sys-stats bb-mono">
+            <span>{lang === 'en' ? 'Avg' : '均值'} <strong>{chart.avg.toFixed(1)}{unit}</strong></span>
+            <span>{lang === 'en' ? 'Peak' : '峰值'} <strong>{chart.peak.toFixed(1)}{unit}</strong></span>
+            <span>{lang === 'en' ? 'Latest' : '最新'} <strong>{chart.latest.toFixed(1)}{unit}</strong></span>
+            {chart.lines.map((l) => (
+              <span key={l.key} className="bsd-sys-leg"><i style={{ background: l.color }} />{l.label}</span>
+            ))}
+          </div>
+          <svg className="bsd-sys-svg" viewBox={`0 0 ${chart.W} ${chart.H}`} preserveAspectRatio="none">
+            {[0, 0.5, 1].map((frac) => {
+              const y = chart.padT + frac * chart.plotH
+              const label = Math.round(chart.maxY * (1 - frac))
+              return (
+                <g key={frac}>
+                  <line x1={chart.padL} x2={chart.W - chart.padR} y1={y} y2={y} stroke="rgba(148,163,184,0.16)" strokeDasharray="3 3" />
+                  <text x={chart.padL - 5} y={y + 3} textAnchor="end" fontSize="9" fill="#94a3b8" className="bb-mono">
+                    {label}{unit}
+                  </text>
+                </g>
+              )
+            })}
+            {chart.lines.map((l) =>
+              l.d ? <path key={l.key} d={l.d} fill="none" stroke={l.color} strokeWidth="2" strokeLinecap="round" /> : null,
+            )}
+            <text x={chart.padL} y={chart.H - 4} fontSize="9" fill="#94a3b8" className="bb-mono">{chart.startLabel}</text>
+            <text x={chart.padL + chart.plotW / 2} y={chart.H - 4} textAnchor="middle" fontSize="9" fill="#94a3b8" className="bb-mono">{chart.midLabel}</text>
+            <text x={chart.W - chart.padR} y={chart.H - 4} textAnchor="end" fontSize="9" fill="#94a3b8" className="bb-mono">{chart.endLabel}</text>
+          </svg>
+        </>
+      )}
+    </div>
+  )
+}
+
 export default function BackboneServerDetail({
   servers,
   forward,
@@ -948,44 +1138,34 @@ export default function BackboneServerDetail({
 }: BackboneServerDetailProps) {
   const server = servers[index]
   const formatSpeed = useNetworkSpeed()
-  if (!server) return null
-
-  const geo = resolveServerGeo(server)
-  const category = classifyServer(server)
-  const carrierProf = resolveCarrierProfile(
-    `${server.name || ''} ${server.provider_name || ''}`,
-    category,
-    server.return_routes,
-  )
-
-  const memPct = server.mem_total && server.mem_used !== undefined ? (server.mem_used / server.mem_total) * 100 : 0
-  const diskPct = server.disk_total && server.disk_used !== undefined ? (server.disk_used / server.disk_total) * 100 : 0
-  const trafficUsed = server.traffic_used ?? server.traffic_used_total ?? 0
-  const trafficPct = server.traffic_limit && server.traffic_limit > 0 ? (trafficUsed / server.traffic_limit) * 100 : 0
-
-  const categoryLabels: Record<typeof category, string> = {
-    relay: '三网优化 / 专线中转',
-    residential: 'S+ 原生真家宽',
-    landing: '高速商宽落地',
-    infra: '核心基建 / 主控',
-  }
+  const [lang, setLang] = useState(readBackboneLang)
+  const [colorMode, setColorMode] = useState(readBackboneColorMode)
+  useEffect(() => {
+    const sync = () => {
+      setLang(readBackboneLang())
+      setColorMode(readBackboneColorMode())
+    }
+    window.addEventListener('backbone-ui-change', sync)
+    return () => window.removeEventListener('backbone-ui-change', sync)
+  }, [])
+  const t = makeTranslator(lang)
 
   // Find all real forward chains involving this server (LinkScope cross-reference!)
   const relatedChains = useMemo(() => {
-    const name = server.name?.trim()
+    const name = server?.name?.trim()
     if (!name || !forward?.length) return []
     const out: Array<{ name: string; role: string; ms?: number }> = []
     for (const chain of forward) {
       for (const g of chain.groups || []) {
         if ((g.servers || []).some((s) => s.name === name)) {
-          const role = g.role === 'entry' ? '入口中转' : g.role === 'mid' ? '中继节点' : '目标落地'
+          const role = g.role === 'entry' ? (lang === 'en' ? 'Entry Relay' : '入口中转') : g.role === 'mid' ? (lang === 'en' ? 'Mid Relay' : '中继节点') : (lang === 'en' ? 'Exit Landing' : '目标落地')
           out.push({ name: chain.name, role, ms: chain.end_to_end_ms })
           break
         }
       }
     }
     return out
-  }, [server.name, forward])
+  }, [server?.name, forward, lang])
 
   // Keyboard shortcuts: Esc closes; Left/[ and Right/] flip servers (Glassmorphism v3.4!)
   useEffect(() => {
@@ -1005,13 +1185,51 @@ export default function BackboneServerDetail({
     return () => window.removeEventListener('keydown', onKey)
   }, [index, servers.length, onSelectIndex, onClose])
 
+  if (!server) return null
+
+  const geo = resolveServerGeo(server)
+  const category = classifyServer(server)
+  const health = serverHealth(server)
+  const carrierProf = resolveCarrierProfile(
+    `${server.name || ''} ${server.provider_name || ''}`,
+    category,
+    server.return_routes,
+  )
+
+  const memPct = server.mem_total && server.mem_used !== undefined ? (server.mem_used / server.mem_total) * 100 : 0
+  const diskPct = server.disk_total && server.disk_used !== undefined ? (server.disk_used / server.disk_total) * 100 : 0
+  const trafficUsed = server.traffic_used ?? server.traffic_used_total ?? 0
+  const trafficPct = server.traffic_limit && server.traffic_limit > 0 ? (trafficUsed / server.traffic_limit) * 100 : 0
+  const remaining = computeRemainingValue(server)
+  const monthlyTraffic = computeMonthlyTrafficCost(server)
+  const expiryTs = expiryTimestamp(server)
+  const expiryDays = expiryTs !== undefined ? Math.ceil((expiryTs - Date.now()) / 86400000) : null
+  const cnyPrice = renewalPriceCny(server)
+  const months = CYCLE_MONTHS[server.renewal_cycle ?? 'month']
+  const monthlyCny = !isPermanent(server) && cnyPrice !== undefined && months && Number.isFinite(months) ? cnyPrice / months : null
+
+  const categoryLabels: Record<typeof category, string> = lang === 'en'
+    ? {
+        relay: 'Optimized Relay',
+        residential: 'Residential ISP',
+        landing: 'Business Landing',
+        infra: 'Core Infrastructure',
+      }
+    : {
+        relay: '三网优化 / 专线中转',
+        residential: 'S+ 原生真家宽',
+        landing: '高速商宽落地',
+        infra: '核心基建 / 主控',
+      }
+
   return (
-    <div className="bsd-backdrop" role="dialog" aria-modal="true" aria-label={server.name || '服务器详情'} onClick={onClose}>
+    <div className={`bsd-backdrop ${colorMode === 'light' ? 'bb-light' : ''}`} role="dialog" aria-modal="true" aria-label={server.name || '服务器详情'} onClick={onClose}>
       <div className="bsd-sheet" onClick={(e) => e.stopPropagation()}>
         {/* Top Hero Header */}
         <header className="bsd-header">
           <div className="bsd-head-left">
             <span className="bsd-flag">{countryFlag(geo.country)}</span>
+            <ProviderLogo path={server.provider_logo} name={server.provider_name} url={server.provider_url} size={28} />
             <div className="bsd-head-titles">
               <div className="bsd-title-row">
                 <h2>{server.name || `节点 #${index + 1}`}</h2>
@@ -1019,12 +1237,23 @@ export default function BackboneServerDetail({
                   <i />
                   {server.online ? 'ONLINE' : 'OFFLINE'}
                 </span>
+                <span className={`bfo-health-badge bb-mono is-${health.tone}`}>
+                  <HeartPulse size={11} /> {health.score}
+                </span>
                 <span className="bsd-role-chip">{categoryLabels[category]}</span>
               </div>
               <div className="bsd-sub-row bb-mono">
                 <span><Globe size={11} /> {geo.code} · {geo.cityZh} ({geo.city})</span>
-                {server.provider_name && <span>· {server.provider_name}</span>}
-                <span>· <Clock size={11} /> 在线 {fmtUptime(server.uptime)}</span>
+                {server.provider_name && (
+                  server.provider_url ? (
+                    <a href={server.provider_url} target="_blank" rel="noopener noreferrer" className="bsd-provider-link">
+                      · {server.provider_name} <ExternalLink size={10} />
+                    </a>
+                  ) : (
+                    <span>· {server.provider_name}</span>
+                  )
+                )}
+                <span>· <Clock size={11} /> {lang === 'en' ? 'Uptime' : '在线'} {fmtUptime(server.uptime)}</span>
               </div>
             </div>
           </div>
@@ -1116,21 +1345,49 @@ export default function BackboneServerDetail({
             />
           </section>
 
-          {/* Row 2: 2-Column Split — Multi-ISP Calibrated Latency Chart (Left) + Specs & Forward Chains (Right) */}
+          {/* Row 2: 2-Column Split — Multi-ISP Calibrated Latency Chart (Left) + Specs, Billing & Forward Chains (Right) */}
           <section className="bsd-split-grid">
-            <div className="bsd-panel">
-              <div className="bsd-panel-head">
-                <div className="bsd-panel-title">
-                  <Wifi size={14} />
-                  <h3>长周期延迟与丢包统计</h3>
+            <div className="bsd-main-stack">
+              <div className="bsd-panel">
+                <div className="bsd-panel-head">
+                  <div className="bsd-panel-title">
+                    <Wifi size={14} />
+                    <h3>{t('latencyHistoryTitle')}</h3>
+                  </div>
+                  <span className="bsd-panel-sub bb-mono">/api/series</span>
                 </div>
-                <span className="bsd-panel-sub bb-mono">直读主控 /api/series 历史分桶</span>
+                <MultiIspLatencyChart
+                  serverIndex={index}
+                  fallbackSeries={server.ping}
+                  isLandingOrRes={category === 'residential' || category === 'landing'}
+                />
               </div>
-              <MultiIspLatencyChart
-                serverIndex={index}
-                fallbackSeries={server.ping}
-                isLandingOrRes={category === 'residential' || category === 'landing'}
-              />
+
+              <div className="bsd-panel">
+                <div className="bsd-panel-head">
+                  <div className="bsd-panel-title">
+                    <Activity size={14} />
+                    <h3>{t('sysHistoryTitle')}</h3>
+                  </div>
+                  <span className="bsd-panel-sub bb-mono">/api/series?metric=system</span>
+                </div>
+                <SystemLoadHistoryChart serverIndex={index} lang={lang} />
+              </div>
+
+              {server.daily_traffic && server.daily_traffic.length > 0 && (
+                <div className="bsd-panel">
+                  <div className="bsd-panel-head">
+                    <div className="bsd-panel-title">
+                      <BarChart3 size={14} />
+                      <h3>{t('dailyTrafficCardTitle')}</h3>
+                    </div>
+                    <span className="bsd-panel-sub bb-mono">
+                      {server.daily_traffic.length} {lang === 'en' ? 'days' : '天'}
+                    </span>
+                  </div>
+                  <DailyTrafficBars rows={server.daily_traffic} estimated={server.daily_traffic_estimated} />
+                </div>
+              )}
             </div>
 
             <div className="bsd-side-stack">
@@ -1138,40 +1395,102 @@ export default function BackboneServerDetail({
                 <div className="bsd-panel-head">
                   <div className="bsd-panel-title">
                     <Server size={14} />
-                    <h3>系统与网络规格</h3>
+                    <h3>{t('specsTitle')}</h3>
                   </div>
                 </div>
                 <dl className="bsd-spec-list bb-mono">
                   <div>
-                    <dt>处理器</dt>
+                    <dt>{lang === 'en' ? 'CPU' : '处理器'}</dt>
                     <dd title={server.cpu_model}>{server.cpu_model || '—'}</dd>
                   </div>
                   <div>
-                    <dt>操作系统</dt>
+                    <dt>{lang === 'en' ? 'OS' : '操作系统'}</dt>
                     <dd>{server.os || '—'}</dd>
                   </div>
                   <div>
-                    <dt>内核 / 架构</dt>
+                    <dt>{lang === 'en' ? 'Kernel / Arch' : '内核 / 架构'}</dt>
                     <dd>{server.kernel ? `${server.kernel} · ${server.arch || 'x86_64'}` : (server.arch || '—')}</dd>
                   </div>
                   <div>
-                    <dt>活跃连接</dt>
+                    <dt>{lang === 'en' ? 'Connections' : '活跃连接'}</dt>
                     <dd>TCP {server.tcp_connections ?? 0} · UDP {server.udp_connections ?? 0}</dd>
                   </div>
                   <div>
-                    <dt>实时吞吐</dt>
+                    <dt>{lang === 'en' ? 'Throughput' : '实时吞吐'}</dt>
                     <dd>↑ {formatSpeed(server.upload_speed ?? 0)} / ↓ {formatSpeed(server.download_speed ?? 0)}</dd>
                   </div>
                 </dl>
               </div>
 
+              {(server.renewal_price !== undefined || server.expires_at || isPermanent(server)) && (
+                <div className="bsd-panel">
+                  <div className="bsd-panel-head">
+                    <div className="bsd-panel-title">
+                      <Wallet size={14} />
+                      <h3>{t('billingCardTitle')}</h3>
+                    </div>
+                    {server.provider_url && (
+                      <a href={server.provider_url} target="_blank" rel="noopener noreferrer" className="bfo-tl-renew">
+                        {t('renewLink')} <ExternalLink size={10} />
+                      </a>
+                    )}
+                  </div>
+                  <dl className="bsd-spec-list bb-mono">
+                    <div>
+                      <dt>{lang === 'en' ? 'Expiry' : '到期时间'}</dt>
+                      <dd className={expiryDays !== null && expiryDays <= 14 ? 'is-warn' : ''}>
+                        {isPermanent(server)
+                          ? t('permanent')
+                          : server.expires_at
+                            ? `${server.expires_at.slice(0, 10)}${expiryDays !== null ? ` (${expiryDays < 0 ? t('expired') : expiryDays === 0 ? t('todayDue') : `${expiryDays}d`})` : ''}`
+                            : '—'}
+                      </dd>
+                    </div>
+                    {server.renewal_price !== undefined && (
+                      <div>
+                        <dt>{lang === 'en' ? 'Renewal' : '续费价格'}</dt>
+                        <dd>
+                          {formatMoney(
+                            server.renewal_price,
+                            server.renewal_currency || 'CNY',
+                            (server.renewal_currency || 'CNY').toUpperCase() === 'CNY',
+                            true,
+                          )}
+                          {server.renewal_cycle ? ` / ${CYCLE_LABELS[server.renewal_cycle]}` : ''}
+                        </dd>
+                      </div>
+                    )}
+                    {monthlyCny !== null && (
+                      <div>
+                        <dt>{t('monthlyCost')}</dt>
+                        <dd>¥{monthlyCny.toFixed(2)} / {lang === 'en' ? 'mo' : '月'}</dd>
+                      </div>
+                    )}
+                    {remaining && (
+                      <div>
+                        <dt>{t('remainingValue')}</dt>
+                        <dd className="is-ok">
+                          {formatMoney(remaining.value, remaining.currency, remaining.isCny, true)} ({remaining.days}d)
+                        </dd>
+                      </div>
+                    )}
+                    {monthlyTraffic && (
+                      <div>
+                        <dt>{t('pricePerTb')}</dt>
+                        <dd>{formatMoney(monthlyTraffic.perTB, monthlyTraffic.currency, monthlyTraffic.isCny, true)} / TB</dd>
+                      </div>
+                    )}
+                  </dl>
+                </div>
+              )}
+
               <div className="bsd-panel">
                 <div className="bsd-panel-head">
                   <div className="bsd-panel-title">
                     <Network size={14} />
-                    <h3>关联主控转发链路</h3>
+                    <h3>{t('chainsTitle')}</h3>
                   </div>
-                  <span className="bsd-panel-sub bb-mono">{relatedChains.length} 条</span>
+                  <span className="bsd-panel-sub bb-mono">{relatedChains.length}</span>
                 </div>
                 {relatedChains.length > 0 ? (
                   <div className="bsd-chain-list">
@@ -1184,7 +1503,7 @@ export default function BackboneServerDetail({
                     ))}
                   </div>
                 ) : (
-                  <div className="bsd-empty-inline">独立节点，暂未挂载到主控转发链</div>
+                  <div className="bsd-empty-inline">{lang === 'en' ? 'Standalone node' : '独立节点，暂未挂载到主控转发链'}</div>
                 )}
               </div>
             </div>
@@ -1195,9 +1514,9 @@ export default function BackboneServerDetail({
             <div className="bsd-panel-head">
               <div className="bsd-panel-title">
                 <ShieldCheck size={14} />
-                <h3>AI 模型与流媒体解锁矩阵</h3>
+                <h3>{t('unlocksTitle')}</h3>
               </div>
-              <span className="bsd-panel-sub">实时读取主控解锁探测结果</span>
+              <span className="bsd-panel-sub">{lang === 'en' ? 'Live controller unlock probe' : '实时读取主控解锁探测结果'}</span>
             </div>
             <UnlockMatrix unlocks={server.unlocks} />
           </section>

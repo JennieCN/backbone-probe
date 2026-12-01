@@ -240,7 +240,8 @@ export function applyAppearance(input?: ProbeAppearance) {
     paper = look.palette === 'paper'
     mint = look.palette === 'mint'
   } else if (theme === 'backbone') {
-    dark = true
+    const bbMode = (() => { try { return localStorage.getItem('backbone-color-mode') } catch { return null } })()
+    dark = bbMode !== 'light'
   } else if (theme === 'nezha') {
     // 哪吒主题：访客手动选的明暗（jiwo-nezha-mode）优先；主控写 nezha-light / nezha-dark 固定明暗；都没有时跟随系统
     const saved = (() => { try { return localStorage.getItem(NEZHA_MODE_KEY) } catch { return null } })()

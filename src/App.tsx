@@ -1211,7 +1211,7 @@ export function App() {
   return <ProbeHistoryDaysContext.Provider value={probe.data?.history_days}><StaleDataBanner error={probe.error} updatedAt={probe.updatedAt} fromSnapshot={probe.fromSnapshot} /><ProbeApp {...probe} /></ProbeHistoryDaysContext.Provider>
 }
 
-function ProbeApp({ data, error }: ReturnType<typeof useProbe>) {
+function ProbeApp({ data, error, updatedAt, fromSnapshot }: ReturnType<typeof useProbe>) {
   const [boardsOpen, setBoardsOpen] = useState(false)
   const networkSpeed = useNetworkSpeed()
   const servers = data?.servers || []
@@ -1367,7 +1367,13 @@ function ProbeApp({ data, error }: ReturnType<typeof useProbe>) {
   if (activeTheme === 'backbone') {
     return (
       <Suspense fallback={<main className="center">正在加载光缆拓扑主题…</main>}>
-        <BackboneApp data={data} error={error} onThemeChange={(name) => { setTheme(name); setThemeState(name); setActiveTheme(name ?? getActiveTheme()) }} />
+        <BackboneApp
+          data={data}
+          error={error}
+          updatedAt={updatedAt}
+          fromSnapshot={fromSnapshot}
+          onThemeChange={(name) => { setTheme(name); setThemeState(name); setActiveTheme(name ?? getActiveTheme()) }}
+        />
         {detailIndex !== null && servers[detailIndex] && (
           <BackboneServerDetail
             key={detailIndex}

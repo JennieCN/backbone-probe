@@ -15,13 +15,16 @@ import {
   type BackboneGraph,
   type BackboneStation,
 } from './backbone-model'
+import type { ForwardChainData } from '../types'
 import { countryFlag, resolveFiberCarrier, resolveStationCarrier } from './carrier-tier'
 import { displayChainLabel, displayStationName } from './telemetry-widgets'
 import { openServerDetail } from '../server-detail-route'
+import { useBackboneUi } from './backbone-i18n'
 
 interface BackboneTopologyProps {
   graph: BackboneGraph
   route: ActiveRouteTelemetry
+  forward?: ForwardChainData[]
   cutIds: ReadonlySet<string>
   showAllFlow: boolean
   privacyMode?: boolean
@@ -30,6 +33,7 @@ interface BackboneTopologyProps {
   onSetFrom: (id: string) => void
   onSetTo: (id: string) => void
   onToggleCut: (id: string) => void
+  onOpenForwardMonitor?: () => void
 }
 
 type CarrierFilter = 'all' | 'CT' | 'CU' | 'CM'
@@ -170,6 +174,7 @@ function MiniSparkWave({ color, seed }: { color: string; seed: number }) {
 export function BackboneTopology({
   graph,
   route,
+  forward,
   cutIds,
   showAllFlow,
   privacyMode = false,
@@ -178,7 +183,9 @@ export function BackboneTopology({
   onSetFrom,
   onSetTo,
   onToggleCut,
+  onOpenForwardMonitor,
 }: BackboneTopologyProps) {
+  const { lang, t } = useBackboneUi()
   const viewportRef = useRef<HTMLDivElement>(null)
   const [carrierFilter, setCarrierFilter] = useState<CarrierFilter>('all')
   const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null)
@@ -504,6 +511,23 @@ export function BackboneTopology({
     ? routeEntries.find((r) => r.preset.id === selectedPresetId) ?? null
     : null
 
+  const activeForwardChain = useMemo(() => {
+    if (!forward?.length) return null
+    if (activeRouteEntry) {
+      const label = activeRouteEntry.preset.label
+      const exact = forward.find((c) => c.name === label || label.includes(c.name) || c.name.includes(label))
+      if (exact) return exact
+    }
+    return forward[0] ?? null
+  }, [forward, activeRouteEntry])
+
+  const forwardSummary = useMemo(() => {
+    if (!forward?.length) return null
+    const avails = forward.map((c) => c.availability_24h).filter((v): v is number => typeof v === 'number' && Number.isFinite(v))
+    const avgAvail = avails.length ? (avails.reduce((a, b) => a + b, 0) / avails.length) * 100 : null
+    return { count: forward.length, avgAvail }
+  }, [forward])
+
   // Determine focus isolation (LinkScope click-route-to-highlight, hover-node, or overview)
   const focusState = useMemo(() => {
     if (activeRouteEntry) {
@@ -722,15 +746,29 @@ export function BackboneTopology({
             </div>
           </div>
           <div className={`ls-metric ${faultEdgeCount > 0 ? 'is-warn' : ''}`}>
-            <span className="ls-metric-label">异常链路</span>
+            <span className="ls-metric-label">{lang === 'en' ? 'Faults' : '异常链路'}</span>
             <strong className="bb-mono">
               {faultEdgeCount}
-              <em> 段</em>
+              <em> {lang === 'en' ? 'seg' : '段'}</em>
             </strong>
           </div>
+          {forwardSummary && (
+            <div className="ls-metric">
+              <span className="ls-metric-label">{t('avail24h')}</span>
+              <strong className="bb-mono">
+                {forwardSummary.avgAvail !== null ? `${forwardSummary.avgAvail.toFixed(1)}%` : `${forwardSummary.count} chains`}
+              </strong>
+            </div>
+          )}
         </div>
 
         <div className="ls-topbar-controls">
+          {forwardSummary && onOpenForwardMonitor && (
+            <button type="button" className="bb-pill-btn is-sla" onClick={onOpenForwardMonitor}>
+              <Activity size={12} />
+              <span>{lang === 'en' ? 'SLA & Matrix' : '24h SLA / 矩阵'}</span>
+            </button>
+          )}
           <div className="bb-seg" role="group" aria-label="运营商入口切换">
             <button type="button" className={carrierFilter === 'all' ? 'is-active' : ''} onClick={() => setCarrierFilter('all')}>
               全部三网
@@ -998,14 +1036,41 @@ export function BackboneTopology({
                 ))}
               </div>
               <div className="ls-rd-bars">
-                <span className="ls-rd-bars-label">实时链路健康快照（点击画布空白处返回全网总览）</span>
+                <div className="ls-rd-bars-head">
+                  <span className="ls-rd-bars-label">
+                    {activeForwardChain?.cells?.length
+                      ? `${t('avail24h')} ${typeof activeForwardChain.availability_24h === 'number' ? `${(activeForwardChain.availability_24h * 100).toFixed(2)}%` : '—'}${typeof activeForwardChain.jitter_ms === 'number' ? ` · ${t('jitter')} ±${activeForwardChain.jitter_ms.toFixed(1)} ms` : ''}${activeForwardChain.loss_pct > 0 ? ` · ${activeForwardChain.loss_pct.toFixed(1)}% loss` : ''}`
+                      : (lang === 'en' ? 'Live chain health snapshot (click canvas to reset)' : '实时链路健康快照（点击画布空白处返回全网总览）')}
+                  </span>
+                  {onOpenForwardMonitor && (
+                    <button type="button" className="bb-tiny-btn" onClick={onOpenForwardMonitor}>
+                      {lang === 'en' ? 'Full Matrix →' : '完整矩阵 →'}
+                    </button>
+                  )}
+                </div>
                 <div className="ls-24h-strip" aria-hidden="true">
-                  {Array.from({ length: 42 }).map((_, i) => (
-                    <i
-                      key={i}
-                      className={activeRouteEntry.hasFault && i > 36 ? 'is-down' : activeRouteEntry.isHigh && i % 11 === 0 ? 'is-warn' : 'is-ok'}
-                    />
-                  ))}
+                  {activeForwardChain?.cells?.length
+                    ? Array.from(activeForwardChain.cells).map((ch, i) => (
+                        <i
+                          key={i}
+                          className={
+                            ch === 'b'
+                              ? 'is-down'
+                              : ch === 'd'
+                                ? 'is-warn'
+                                : ch === 'o'
+                                  ? 'is-ok'
+                                  : 'is-empty'
+                          }
+                          title={`#${i + 1}: ${ch === 'o' ? 'OK' : ch === 'd' ? 'Degraded' : ch === 'b' ? 'Down' : 'No data'}`}
+                        />
+                      ))
+                    : Array.from({ length: 42 }).map((_, i) => (
+                        <i
+                          key={i}
+                          className={activeRouteEntry.hasFault && i > 36 ? 'is-down' : activeRouteEntry.isHigh && i % 11 === 0 ? 'is-warn' : 'is-ok'}
+                        />
+                      ))}
                 </div>
               </div>
             </div>
