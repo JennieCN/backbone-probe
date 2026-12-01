@@ -736,9 +736,9 @@ export function BackboneGlobe3D({
   const [mapStyle, setMapStyle] = useState<GlobeMapStyle>(() => readStoredGlobeMapStyle())
   const linkStyle = useMemo<'trunk' | 'flow'>(() => {
     try {
-      return new URLSearchParams(window.location.search).get('links') === 'flow' ? 'flow' : 'trunk'
+      return new URLSearchParams(window.location.search).get('links') === 'trunk' ? 'trunk' : 'flow'
     } catch {
-      return 'trunk'
+      return 'flow'
     }
   }, [])
   const flowRef = useRef<FlowSystem | null>(null)
