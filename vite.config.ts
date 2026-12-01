@@ -2,9 +2,21 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react-swc'
 import { fileURLToPath } from 'node:url'
 
+const base = process.env.VITE_BASE || '/'
+const publicOrigin = (process.env.VITE_PUBLIC_ORIGIN || '').replace(/\/+$/, '')
+const ogImageUrl = `${publicOrigin}${base.endsWith('/') ? base : `${base}/`}og-preview.jpg`
+
 export default defineConfig({
-  base: process.env.VITE_BASE || '/',
-  plugins: [react()],
+  base,
+  plugins: [
+    react(),
+    {
+      name: 'backbone-og-image-url',
+      transformIndexHtml(html) {
+        return html.replace(/__OG_IMAGE_URL__/g, ogImageUrl)
+      },
+    },
+  ],
   build: {
     rollupOptions: {
       input: {

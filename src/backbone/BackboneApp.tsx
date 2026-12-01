@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeftRight,
   ChevronDown,
@@ -31,11 +31,16 @@ import { PasskeyLogin } from '../PasskeyLogin'
 import { ProviderLogo } from '../ProviderLogo'
 import { applyAppearance, getThemeOverride, useRuntimeAdminUrl } from '../use-probe'
 import { openServerDetail } from '../server-detail-route'
-import { BackboneMap, type BackboneFocusTarget, type BackboneProjectionMode } from './BackboneMap'
-import { BackboneGlobe3D } from './BackboneGlobe3D'
-import { BackboneOrbitRadar } from './BackboneOrbitRadar'
-import { BackboneTopology } from './BackboneTopology'
-import { BackboneFleetOverview, type FleetOverviewTab } from './BackboneFleetOverview'
+import type { BackboneFocusTarget, BackboneProjectionMode } from './BackboneMap'
+import type { FleetOverviewTab } from './BackboneFleetOverview'
+
+const BackboneMap = lazy(() => import('./BackboneMap').then((m) => ({ default: m.BackboneMap })))
+const BackboneGlobe3D = lazy(() => import('./BackboneGlobe3D').then((m) => ({ default: m.BackboneGlobe3D })))
+const BackboneOrbitRadar = lazy(() => import('./BackboneOrbitRadar').then((m) => ({ default: m.BackboneOrbitRadar })))
+const BackboneTopology = lazy(() => import('./BackboneTopology').then((m) => ({ default: m.BackboneTopology })))
+const BackboneFleetOverview = lazy(() =>
+  import('./BackboneFleetOverview').then((m) => ({ default: m.BackboneFleetOverview })),
+)
 import { BACKBONE_2D_ZOOM_MAX, BACKBONE_ZOOM_MAX, BACKBONE_ZOOM_MIN } from './zoom-math'
 import {
   BACKBONE_COLOR_KEY,
@@ -700,6 +705,14 @@ export default function BackboneApp({
           ============================================================ */}
       <div className="bb-workspace-split">
         <main className="bb-stage-area">
+          <Suspense
+            fallback={
+              <div className="bb-stage-loading" role="status" aria-live="polite">
+                <span className="bb-stage-loading-dot" />
+                <span>{lang === 'en' ? 'Loading view…' : '正在加载视图…'}</span>
+              </div>
+            }
+          >
           {mode === 'overview' ? (
             <BackboneFleetOverview
               key={overviewTab}
@@ -817,6 +830,7 @@ export default function BackboneApp({
               onUserInteract={() => setAutoOrbit(false)}
             />
           )}
+          </Suspense>
 
           {/* Subtle Optical Spectrum Legend (top-left of 3D/2D stage) */}
           {isMapStage && (
