@@ -74,6 +74,8 @@ export interface CartographicCableOpts {
   direction?: number
   signalStrength?: number
   dashed?: boolean
+  /** How strongly the stroke thins as the camera zooms in (0 = fixed world width). Default 0.58 */
+  zoomExponent?: number
 }
 
 /**
@@ -96,6 +98,7 @@ export function createCartographicCableMaterial(opts: CartographicCableOpts): TH
       uSignal: { value: opts.signalStrength ?? 0.0 },
       uDashed: { value: opts.dashed ? 1.0 : 0.0 },
       uZoom: { value: 1.0 },
+      uZoomExp: { value: opts.zoomExponent ?? 0.58 },
     },
     vertexShader: `
       varying vec2 vUv;
@@ -115,11 +118,12 @@ export function createCartographicCableMaterial(opts: CartographicCableOpts): TH
       uniform float uSignal;
       uniform float uDashed;
       uniform float uZoom;
+      uniform float uZoomExp;
       varying vec2 vUv;
       void main() {
         float t = vUv.x;
         // Scale cartographic stroke inversely with camera zoom so cables stay crisp ~3-5px vector ink from 1x global to 12x street zoom
-        float zoomTighten = clamp(pow(max(1.0, uZoom), 0.58), 1.0, 4.8);
+        float zoomTighten = clamp(pow(max(1.0, uZoom), uZoomExp), 1.0, 4.8);
         float across = abs(vUv.y - 0.5) * 2.0 * zoomTighten;
 
         float outerMask = 1.0 - smoothstep(0.86, 1.0, across);

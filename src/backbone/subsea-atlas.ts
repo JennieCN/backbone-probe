@@ -208,19 +208,22 @@ export function buildRealisticCorridorWaypoints(a: [number, number], b: [number,
     const isEastUS = end[0] > -104
     const landingUS: [number, number] = isNorthUS ? [-124.0, 45.2] : [-118.42, 33.88]
 
+    // Every East Asia origin converges at ONE shared junction off Chikura / Boso (Japan's real trans-Pacific
+    // landing cluster), so routes that physically share the same subsea system merge into a single trunk.
+    const TRANSPAC_JUNCTION: [number, number] = [141.2, 34.2]
     const eastPts: [number, number][] = [start]
     if (start[0] < 118 && start[1] < 24.5) {
       // Shenzhen / Hong Kong -> Tseung Kwan O offshore -> Bashi Channel (strictly south of Taiwan) -> East of Okinawa
-      eastPts.push([114.5, 22.1], [120.75, 21.15], [128.5, 24.2], [140.8, 33.6])
+      eastPts.push([114.5, 22.1], [120.75, 21.15], [128.5, 24.2], TRANSPAC_JUNCTION)
     } else if (start[0] < 126 && start[1] >= 24.0 && start[1] <= 26.5) {
       // Taipei -> Toucheng CLS -> Philippine Sea -> South of Japan
-      eastPts.push([122.1, 24.9], [131.0, 27.5], [141.2, 34.0])
+      eastPts.push([122.1, 24.9], [131.0, 27.5], TRANSPAC_JUNCTION)
     } else if (start[0] < 132) {
       // Shanghai / East China -> East China Sea -> South of Kyushu -> Chikura offshore
-      eastPts.push([125.5, 30.8], [134.5, 31.8], [141.5, 34.5])
+      eastPts.push([125.5, 30.8], [134.5, 31.8], TRANSPAC_JUNCTION)
     } else {
       // Tokyo / Osaka -> Chikura CLS offshore
-      eastPts.push([140.4, 34.8])
+      eastPts.push(TRANSPAC_JUNCTION)
     }
 
     const oceanPts: [number, number][] = isNorthUS
@@ -352,14 +355,17 @@ export function buildRealisticCorridorWaypoints(a: [number, number], b: [number,
       const pts: [number, number][] = [west, [114.6, 22.0], [118.4, 22.5], [120.3, 24.3], east]
       return a[0] < b[0] ? pts : pts.reverse()
     }
-    // Pearl River Delta / Taiwan <-> Japan (East of Taiwan -> Okinawa Trough -> South of Kyushu -> Chikura)
+    // Pearl River Delta / Taiwan <-> Japan: reuse the SAME feeders + Chikura junction as the trans-Pacific
+    // systems (APG / SJC2 / PLCN all land in the Boso cluster), so these links bundle instead of running loose.
     if (highLon >= 134 && lowLon <= 124 && lowLat >= 20) {
       const west = a[0] < b[0] ? a : b
       const east = a[0] < b[0] ? b : a
+      const junction: [number, number] = [141.2, 34.2]
+      const viaJunction = east[0] > 138
       const pts: [number, number][] =
         west[0] < 118
-          ? [west, [114.6, 22.0], [120.8, 21.3], [125.0, 24.8], [131.5, 29.8], [137.5, 33.4], east]
-          : [west, [122.4, 25.0], [128.5, 27.8], [135.5, 32.5], east]
+          ? [west, [114.5, 22.1], [120.75, 21.15], [128.5, 24.2], ...(viaJunction ? [junction] : []), east]
+          : [west, [122.1, 24.9], [131.0, 27.5], ...(viaJunction ? [junction] : []), east]
       return a[0] < b[0] ? pts : pts.reverse()
     }
     const midLon = (a[0] + b[0]) * 0.5 + (a[1] < 10 || b[1] < 10 ? 3.2 : 1.9)

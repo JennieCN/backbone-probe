@@ -20,7 +20,6 @@ import type { BackboneFocusTarget } from './BackboneMap'
 import {
   GLOBAL_HUB_DOTS,
   GLOBAL_SUBSEA_ATLAS,
-  REAL_CABLE_LANDING_STATIONS,
   buildRealisticCorridorWaypoints,
   inferSubseaCableLabel,
   sampleSmoothCable,
@@ -48,6 +47,7 @@ import {
   buildSurfaceRibbonGeometry,
   createCartographicCableMaterial,
 } from './globe-beams'
+import { buildRouteNetwork, composeRoutePath, sampleNetworkEdge, type LonLat } from './route-network'
 import {
   buildMemberGlobeOverlay,
   compactMemberClientIps,
@@ -194,6 +194,31 @@ function latLonToVec3(lon: number, lat: number, radius: number): THREE.Vector3 {
   const z = radius * Math.sin(phi) * Math.sin(theta)
   const y = radius * Math.cos(phi)
   return new THREE.Vector3(x, y, z)
+}
+
+/** Offset a surface path sideways (staying on the sphere), tapering to 0 at both ends so parallel fibres converge into the cities. */
+function offsetSurfacePath(pts: THREE.Vector3[], amount: number): THREE.Vector3[] {
+  const n = pts.length
+  if (n < 2) return pts
+  const last = n - 1
+  const cum = new Float64Array(n)
+  for (let i = 1; i < n; i++) cum[i] = cum[i - 1] + pts[i].distanceTo(pts[i - 1])
+  const total = cum[last]
+  const taperLen = Math.min(total * 0.08, 3.2)
+  const tangent = new THREE.Vector3()
+  const up = new THREE.Vector3()
+  const side = new THREE.Vector3()
+  return pts.map((pt, i) => {
+    tangent.subVectors(pts[Math.min(last, i + 1)], pts[Math.max(0, i - 1)]).normalize()
+    up.copy(pt).normalize()
+    side.crossVectors(tangent, up)
+    if (side.lengthSq() < 1e-8) return pt.clone()
+    side.normalize()
+    const d = Math.min(cum[i], total - cum[i])
+    const x = taperLen > 0 ? Math.min(1, d / taperLen) : 1
+    const taper = x * x * (3 - 2 * x)
+    return pt.clone().addScaledVector(side, amount * taper).normalize().multiplyScalar(pt.length())
+  })
 }
 
 /** Compute real-time sub-solar unit vector in Three.js sphere space from current UTC time & seasonal declination. */
@@ -989,6 +1014,7 @@ export function BackboneGlobe3D({
       apex3d: THREE.Vector3
       surface3d: THREE.Vector3[]
       realSurface3d: THREE.Vector3[]
+      realWaypoints: [number, number][]
       realMid3d: THREE.Vector3
       realCableLabel: string
       hasRealChain: boolean
@@ -1022,7 +1048,8 @@ export function BackboneGlobe3D({
           ? 0.88
           : 0.96
       const { points3d, surface3d, apex3d } = buildGreatCircleArc(fHub.coords, tHub.coords, 72, liftScale)
-      const realisticSamples = sampleSmoothCable(buildRealisticCorridorWaypoints(fHub.coords, tHub.coords), 16)
+      const realWaypoints = buildRealisticCorridorWaypoints(fHub.coords, tHub.coords)
+      const realisticSamples = sampleSmoothCable(realWaypoints, 16)
       const realSurface3d = realisticSamples.map(([lon, lat]) => latLonToVec3(lon, lat, GLOBE_RADIUS + 0.22))
       // Compute true physical arc-length 50% midpoint so ocean cable pills sit cleanly in open ocean, never over coastal cities!
       let realMid3d = realSurface3d[Math.floor(realSurface3d.length / 2)] ?? apex3d
@@ -1067,6 +1094,7 @@ export function BackboneGlobe3D({
         apex3d,
         surface3d,
         realSurface3d,
+        realWaypoints,
         realMid3d,
         realCableLabel,
         hasRealChain,
@@ -1158,122 +1186,183 @@ export function BackboneGlobe3D({
     const focusHubCode = hovHub || selHub
     const lensArcOpacityScale = activeLens === 'visitor' ? 0.14 : activeLens === 'heatmap' ? 0.72 : 1.0
 
-    // 0. BOLD GLOBAL PARADIGM LAYERS (Real TeleGeography Subsea Map / Wavefront / Constellation / Biolum)
+    // 0. QUIET CONTEXT — real-world subsea systems as faint monochrome hairlines.
+    //    Context only: it must never compete with the fleet's own links.
     if (activeLens !== 'visitor') {
-      // Authentic TeleGeography submarine cable color palette (distinct real-world cable systems, zero neon glow!)
-      const realAtlasPalette = [
-        0x2dd4bf, // teal
-        0x38bdf8, // ocean sky
-        0xf59e0b, // amber gold
-        0xfb7185, // coral rose
-        0x818cf8, // indigo
-        0x34d399, // emerald
-        0xe879f9, // orchid
-        0xf97316, // tangerine
-      ]
-      SAMPLED_AMBIENT.forEach((cable, cIdx) => {
-        const surfPts = cable.samples.map(([lon, lat]) => latLonToVec3(lon, lat, GLOBE_RADIUS + 0.16))
-        const isMainOcean = cable.region === 'transpac' || cable.region === 'asia'
-        const ribGeo = buildSurfaceRibbonGeometry(surfPts, isMainOcean ? 0.30 : 0.24, 0.0, true)
-        const cHex = realAtlasPalette[cIdx % realAtlasPalette.length]
-        const ribMat = createCartographicCableMaterial({
-          colorHex: cHex,
-          casingHex: 0x040914,
-          opacity: isMainOcean ? 0.58 : 0.44,
-        })
-        shaderMats.push(ribMat)
-        const ambMesh = new THREE.Mesh(ribGeo, ribMat)
-        ambMesh.renderOrder = 2
-        group.add(ambMesh)
-      })
-
-      // Authentic coastal Cable Landing Station (CLS) circular map symbols directly on real landing beaches
-      const zVec = new THREE.Vector3(0, 0, 1)
-      for (const cls of REAL_CABLE_LANDING_STATIONS) {
-        const pos = latLonToVec3(cls.coords[0], cls.coords[1], GLOBE_RADIUS + 0.44)
-        const norm = pos.clone().normalize()
-        const outerDot = new THREE.Mesh(
-          new THREE.CircleGeometry(0.62, 20),
-          new THREE.MeshBasicMaterial({ color: 0x040b16, transparent: true, opacity: 0.96, side: THREE.DoubleSide, depthWrite: false }),
-        )
-        outerDot.position.copy(pos)
-        outerDot.quaternion.setFromUnitVectors(zVec, norm)
-        outerDot.renderOrder = 7
-        group.add(outerDot)
-        clsMarkers.push(outerDot)
-
-        const innerDot = new THREE.Mesh(
-          new THREE.CircleGeometry(0.36, 20),
-          new THREE.MeshBasicMaterial({ color: 0xf8fafc, transparent: true, opacity: 0.98, side: THREE.DoubleSide, depthWrite: false }),
-        )
-        innerDot.position.copy(norm.clone().multiplyScalar(GLOBE_RADIUS + 0.46))
-        innerDot.quaternion.setFromUnitVectors(zVec, norm)
-        innerDot.renderOrder = 8
-        group.add(innerDot)
-        clsMarkers.push(innerDot)
+      const hairMat = new THREE.LineBasicMaterial({ color: 0xa8bccf, transparent: true, opacity: 0.16, depthWrite: false })
+      for (const cable of SAMPLED_AMBIENT) {
+        const pts = cable.samples.map(([lon, lat]) => latLonToVec3(lon, lat, GLOBE_RADIUS + 0.12))
+        const hair = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), hairMat)
+        hair.renderOrder = 1
+        group.add(hair)
       }
     }
 
-    // 1. AUTHENTIC TELEGEOGRAPHY GIS SUBSEA & TERRESTRIAL CORRIDOR CABLES (1 crisp vector cable per hub-pair)
+    // 1. FLEET NETWORK — trunk bundling.
+    //    Routes sharing the same physical subsea system merge into ONE trunk (width ∝ √routes carried);
+    //    thin feeders branch off to each city. Only the active / focused route is drawn in colour on top.
+    type VisibleRoute = {
+      corridor: (typeof curves)[number]
+      idx: number
+      isActive: boolean
+      isFault: boolean
+      isHov: boolean
+      dir: number
+    }
+    const visibleRoutes: VisibleRoute[] = []
     curves.forEach((corridor, idx) => {
-      const { fiber, allFiberIds, allStationIds, fromCode, toCode, profile, realSurface3d, allOffline, hasRealChain } = corridor
+      const { fiber, allFiberIds, allStationIds, fromCode, toCode, realSurface3d, allOffline, hasRealChain } = corridor
       const isActive = [...allFiberIds].some((id) => r.activeFiberIds.has(id))
       const isFault = allOffline || [...allFiberIds].every((id) => r.faultFiberIds.has(id))
       const isHubFocus = !!focusHubCode && (fromCode === focusHubCode || toCode === focusHubCode)
       const isStationHov = !!hovSid && allStationIds.has(hovSid)
       const isHov = (!!hovFid && allFiberIds.has(hovFid)) || isStationHov || isHubFocus
-
       if (!isActive && !isFault && !isHov && !hasRealChain && !allFlow) return
-
-      const prominent = isActive || isHov
-      const isTri = !isFault && profile.kind === 'tri-premium'
-      const isIepl = !isFault && profile.kind === 'iepl'
       const activeHop = isActive ? r.hops.find((h) => allFiberIds.has(h.fiberId)) : null
       const dir = activeHop && activeHop.fromCode !== fromCode ? -1.0 : 1.0
-
-      const fHub = g.hubMap.get(fromCode)
-      const tHub = g.hubMap.get(toCode)
-      const hubBps =
-        (fHub?.stations.reduce((s, x) => s + x.uploadSpeed + x.downloadSpeed, 0) ?? 0) +
-        (tHub?.stations.reduce((s, x) => s + x.uploadSpeed + x.downloadSpeed, 0) ?? 0)
-      const bpsMbps = (hubBps * 8) / 1_000_000
-      const hasTraffic = bpsMbps > 0.4
-      const cableHex = isFault
-        ? 0xf43f5e
-        : isIepl
-          ? 0x10b981
-          : isTri
-            ? 0x38bdf8
-            : profile.kind === 'cmin2'
-              ? 0xf59e0b
-              : 0x60a5fa
-      const halfW = prominent ? 0.58 : isIepl ? 0.40 : 0.35
-      const rOff = prominent ? 0.14 : 0.08
-      const ribGeo = buildSurfaceRibbonGeometry(realSurface3d, halfW, rOff, true)
-      const ribMat = createCartographicCableMaterial({
-        colorHex: cableHex,
-        casingHex: 0x030812,
-        opacity: (prominent ? 0.98 : 0.88) * lensArcOpacityScale,
-        speed: hasTraffic ? (prominent ? 0.24 : 0.14) + Math.min(0.2, bpsMbps / 1500) : 0.0,
-        phase: (idx * 0.19) % 1,
-        direction: dir,
-        signalStrength: isFault ? 0 : prominent ? 0.85 : hasTraffic ? 0.45 : 0.0,
-        dashed: isFault,
-      })
-      shaderMats.push(ribMat)
-      const cableMesh = new THREE.Mesh(ribGeo, ribMat)
-      cableMesh.renderOrder = prominent ? 5 : 4
-      group.add(cableMesh)
+      visibleRoutes.push({ corridor, idx, isActive, isFault, isHov, dir })
 
       // Invisible raycast spine along the real cable path for hover & shift-click fault drill
-      const spineGeo = new THREE.BufferGeometry().setFromPoints(realSurface3d)
       const spineLine = new THREE.Line(
-        spineGeo,
+        new THREE.BufferGeometry().setFromPoints(realSurface3d),
         new THREE.LineBasicMaterial({ transparent: true, opacity: 0.0, depthWrite: false }),
       )
       group.add(spineLine)
       rayLines.push({ line: spineLine, fiberId: fiber.id })
     })
+
+    const network = buildRouteNetwork(
+      visibleRoutes.map((v) => ({ id: v.corridor.corridorKey, waypoints: v.corridor.realWaypoints })),
+    )
+    const routeById = new Map(visibleRoutes.map((v) => [v.corridor.corridorKey, v]))
+    const edgeSamples = new Map<string, LonLat[]>()
+    const hasFocus = visibleRoutes.some((v) => v.isHov)
+
+    // 1a. Network edges (quiet steel, crisp dark casing; trunks naturally wider than feeders)
+    for (const edge of network.edges) {
+      const samples = sampleNetworkEdge(edge)
+      edgeSamples.set(edge.key, samples)
+      const carried = edge.routeIds.map((id) => routeById.get(id)).filter((v): v is VisibleRoute => Boolean(v))
+      if (carried.length === 0) continue
+      const allFault = carried.every((v) => v.isFault)
+      const touchesFocus = carried.some((v) => v.isHov || v.isActive)
+      const halfW = 0.2 + 0.16 * Math.sqrt(carried.length)
+      const pts = samples.map(([lon, lat]) => latLonToVec3(lon, lat, GLOBE_RADIUS + 0.18))
+      const mat = createCartographicCableMaterial({
+        colorHex: allFault ? 0xf43f5e : 0xb4cae0,
+        casingHex: 0x030812,
+        opacity: (hasFocus && !touchesFocus ? 0.38 : 0.74) * lensArcOpacityScale,
+        dashed: allFault,
+      })
+      shaderMats.push(mat)
+      const mesh = new THREE.Mesh(buildSurfaceRibbonGeometry(pts, halfW, 0, true), mat)
+      mesh.renderOrder = 3
+      group.add(mesh)
+    }
+
+    // 1b. Junction nodes where trunks split / merge (real landing clusters), skipping city hubs (DOM markers)
+    if (activeLens !== 'visitor') {
+      const zVec = new THREE.Vector3(0, 0, 1)
+      for (const node of network.nodes.values()) {
+        if (node.edgeKeys.size < 3) continue
+        const nearHub = g.hubs.some(
+          (h) => Math.hypot(((h.coords[0] - node.coord[0] + 540) % 360) - 180, h.coords[1] - node.coord[1]) < 1.2,
+        )
+        if (nearHub) continue
+        const pos = latLonToVec3(node.coord[0], node.coord[1], GLOBE_RADIUS + 0.4)
+        const norm = pos.clone().normalize()
+        const ring = new THREE.Mesh(
+          new THREE.CircleGeometry(0.7, 24),
+          new THREE.MeshBasicMaterial({ color: 0x030812, transparent: true, opacity: 0.95, side: THREE.DoubleSide, depthWrite: false }),
+        )
+        ring.position.copy(pos)
+        ring.quaternion.setFromUnitVectors(zVec, norm)
+        ring.renderOrder = 8
+        group.add(ring)
+        clsMarkers.push(ring)
+        const core = new THREE.Mesh(
+          new THREE.CircleGeometry(0.42, 24),
+          new THREE.MeshBasicMaterial({ color: 0xe2ecf5, transparent: true, opacity: 0.98, side: THREE.DoubleSide, depthWrite: false }),
+        )
+        core.position.copy(norm.clone().multiplyScalar(GLOBE_RADIUS + 0.42))
+        core.quaternion.setFromUnitVectors(zVec, norm)
+        core.renderOrder = 9
+        group.add(core)
+        clsMarkers.push(core)
+      }
+    }
+
+    // 1c. Active / focused routes: drawn on top, pixel-aligned to the shared trunk.
+    //     A tri-network route is literally 3 carrier return paths → render 3 parallel fibres
+    //     (电 / 联 / 移, matching the legend) that fan out of each city and converge back into it.
+    const camZoom = Math.max(1, camStateRef.current.targetZoom)
+    const worldScale = 1 / Math.pow(camZoom, 0.62)
+    for (const v of visibleRoutes) {
+      if (!v.isActive && !v.isHov && !v.isFault) continue
+      const path = composeRoutePath(network, v.corridor.realWaypoints, edgeSamples)
+      if (path.length < 2) continue
+      const pts = path.map(([lon, lat]) => latLonToVec3(lon, lat, GLOBE_RADIUS + 0.3))
+      const prof = v.corridor.profile
+
+      if (v.isFault) {
+        const mat = createCartographicCableMaterial({
+          colorHex: 0xf43f5e,
+          casingHex: 0x030812,
+          opacity: 0.95 * lensArcOpacityScale,
+          dashed: true,
+          zoomExponent: 0,
+        })
+        shaderMats.push(mat)
+        const mesh = new THREE.Mesh(buildSurfaceRibbonGeometry(pts, 0.32 * worldScale, 0, true), mat)
+        mesh.renderOrder = 7
+        group.add(mesh)
+        continue
+      }
+
+      const strandHexes =
+        v.isActive && prof.carriers.length >= 2
+          ? prof.carriers.slice(0, 3).map((c) => parseInt(c.color.replace('#', ''), 16))
+          : [prof.kind === 'iepl' ? 0x34d399 : (prof.strandHexes[0] ?? 0x38bdf8)]
+      const k = strandHexes.length
+      const strandHalf = (k > 1 ? 0.36 : v.isActive ? 0.46 : 0.34) * worldScale
+      const gap = 0.8 * worldScale
+
+      if (k > 1) {
+        // Dark underlay binds the fibres into one physical ribbon
+        const bindMat = createCartographicCableMaterial({
+          colorHex: 0x030812,
+          casingHex: 0x030812,
+          opacity: 0.92 * lensArcOpacityScale,
+          zoomExponent: 0,
+        })
+        shaderMats.push(bindMat)
+        const bind = new THREE.Mesh(
+          buildSurfaceRibbonGeometry(pts, (gap * (k - 1)) / 2 + strandHalf + 0.14 * worldScale, 0, true),
+          bindMat,
+        )
+        bind.renderOrder = 6
+        group.add(bind)
+      }
+
+      strandHexes.forEach((hex, si) => {
+        const off = (si - (k - 1) / 2) * gap
+        const sPts = off === 0 ? pts : offsetSurfacePath(pts, off)
+        const mat = createCartographicCableMaterial({
+          colorHex: hex,
+          casingHex: 0x030812,
+          opacity: (v.isActive ? 0.98 : 0.9) * lensArcOpacityScale,
+          speed: v.isActive ? 0.22 : 0,
+          phase: si * 0.0667,
+          direction: v.dir,
+          signalStrength: v.isActive ? 0.9 : 0,
+          zoomExponent: 0,
+        })
+        shaderMats.push(mat)
+        const mesh = new THREE.Mesh(buildSurfaceRibbonGeometry(sPts, strandHalf, 0, true), mat)
+        mesh.renderOrder = 7
+        group.add(mesh)
+      })
+    }
 
     // 1b. LIVE REAL-TIME VISITOR IP & ROUTE TRAJECTORY (self route OR admin-only carpool members!)
     if (activeLens === 'visitor' && vSubTab === 'members' && mOverlay) {
@@ -2483,11 +2572,12 @@ export function BackboneGlobe3D({
     }
   }, [])
 
+  const zoomBucket = Math.round(Math.log2(Math.max(0.75, zoom)) * 3)
   useEffect(() => {
     rebuildDynamicGeometry()
   }, [
     graph, route, showAllFlow, cutIds, hoveredFiberId, hoveredStationId, hoveredHubCode,
-    selectedHubCode, fleetCurves, lens, visitorAnalysis, visitorSubTab, memberOverlay,
+    selectedHubCode, fleetCurves, lens, visitorAnalysis, visitorSubTab, memberOverlay, zoomBucket,
   ])
 
   const hoveredMarker = hoveredHubCode ? markers.find((m) => m.hub.code === hoveredHubCode && m.visible) ?? null : null
