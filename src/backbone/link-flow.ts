@@ -28,6 +28,10 @@ export interface FlowRouteSpec {
   size: number
   /** Stable seed so rebuilds (hover etc.) never make particles jump */
   seed: string
+  /** Parallel sub-lanes, one per colour (e.g. 3 carrier return paths). Default 1 */
+  lanes?: number
+  /** Packets per burst ("packet train"); traffic arrives in bursts, not as an even sprinkle. Default 1 */
+  trainSize?: number
 }
 
 interface FlowRoute {
@@ -54,6 +58,8 @@ export interface FlowSystem {
 export const FLOW_TRAIL_SAMPLES = 8
 const TRAIL_GAP = 0.34
 const END_TAPER = 4.0
+const TRAIN_GAP = 0.85
+const HEAD_WHITE = 0.45
 
 function hash01(str: string, k: number): number {
   let h = 2166136261 ^ k
@@ -118,30 +124,46 @@ export function buildFlowSystem(specs: FlowRouteSpec[], pixelRatio: number): Flo
   const pLat = new Float32Array(total)
 
   const c = new THREE.Color()
+  const head = new THREE.Color()
+  const white = new THREE.Color(0xffffff)
   let pi = 0
   usable.forEach((sp, ri) => {
     const route = routes[ri]
+    const lanes = Math.max(1, sp.lanes ?? 1)
+    const train = Math.max(1, sp.trainSize ?? 1)
+    const laneGap = lanes > 1 ? (sp.spread * 1.5) / (lanes - 1) : 0
+    const laneSpread = lanes > 1 ? sp.spread * 0.16 : sp.spread
     for (let k = 0; k < sp.count; k++) {
-      const r1 = hash01(sp.seed, k * 4 + 1)
-      const r2 = hash01(sp.seed, k * 4 + 2)
-      const r3 = hash01(sp.seed, k * 4 + 3)
-      const r4 = hash01(sp.seed, k * 4 + 4)
+      const trainIdx = Math.floor(k / train)
+      const j = k % train
+      // One random draw per burst so its packets travel together
+      const r1 = hash01(sp.seed, trainIdx * 4 + 1)
+      const r2 = hash01(sp.seed, trainIdx * 4 + 2)
+      const r3 = hash01(sp.seed, trainIdx * 4 + 3)
+      const r4 = hash01(sp.seed, trainIdx * 4 + 4)
+      const jitter = hash01(sp.seed, 100000 + k) * 2 - 1
       const reverse = r4 < sp.reverseFrac
+      const dirSign = reverse ? -1 : 1
+      const lane = trainIdx % lanes
+      const laneCenter = lanes > 1 ? (lane - (lanes - 1) / 2) * laneGap : 0
+      const u = r3 * 2 - 1
       pRoute[pi] = ri
-      pOffset[pi] = r1 * route.len
-      pSpeed[pi] = sp.speed * (0.78 + r2 * 0.44) * (reverse ? -1 : 1)
-      // Bias lateral offsets toward the centre so streams read as a lane, not a smear
-      pLat[pi] = (r3 * 2 - 1) * Math.abs(r3 * 2 - 1) * sp.spread
-      c.setHex(sp.colors[k % sp.colors.length])
-      const headAlpha = sp.alpha * (reverse ? 0.62 : 1)
+      pOffset[pi] = r1 * route.len - dirSign * j * TRAIN_GAP
+      pSpeed[pi] = sp.speed * (0.92 + r2 * 0.16) * dirSign
+      // Bias toward the lane centre so each stream reads as a lane, not a smear
+      pLat[pi] = laneCenter + u * Math.abs(u) * laneSpread + jitter * laneSpread * 0.25
+      c.setHex(sp.colors[(lanes > 1 ? lane : trainIdx) % sp.colors.length])
+      head.copy(c).lerp(white, HEAD_WHITE)
+      const headAlpha = sp.alpha * (reverse ? 0.6 : 1)
       for (let t = 0; t < T; t++) {
         const v = pi * T + t
-        colors[v * 3] = c.r
-        colors[v * 3 + 1] = c.g
-        colors[v * 3 + 2] = c.b
+        const col = t === 0 ? head : c
+        colors[v * 3] = col.r
+        colors[v * 3 + 1] = col.g
+        colors[v * 3 + 2] = col.b
         const f = 1 - t / T
-        alphas[v] = headAlpha * Math.pow(f, 1.6)
-        sizes[v] = sp.size * (0.45 + 0.55 * f)
+        alphas[v] = headAlpha * Math.pow(f, 1.8)
+        sizes[v] = sp.size * (t === 0 ? 1.15 : 0.4 + 0.5 * f)
       }
       pi++
     }

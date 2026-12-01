@@ -9,6 +9,7 @@ import type { ForwardChainData } from '../types'
 import {
   computeFleetDefaultCenter,
   formatSpeedCompact,
+  opticalVelocity,
   type ActiveRouteTelemetry,
   type BackboneFiber,
   type BackboneGraph,
@@ -1407,18 +1408,24 @@ export function BackboneGlobe3D({
           })
           continue
         }
-        const colors =
-          v.isActive && prof.carriers.length >= 2
-            ? prof.carriers.slice(0, 3).map((cc) => parseInt(cc.color.replace('#', ''), 16))
-            : v.isActive || v.isHov
-              ? [prof.kind === 'iepl' ? 0x34d399 : (prof.strandHexes[0] ?? 0x38bdf8)]
-              : [0xdbe7f2]
+        const carrierHexes = prof.carriers.slice(0, 3).map((cc) => parseInt(cc.color.replace('#', ''), 16))
+        const triLanes = v.isActive && carrierHexes.length >= 2
+        const colors = triLanes
+          ? carrierHexes
+          : v.isActive || v.isHov
+            ? [prof.kind === 'iepl' ? 0x34d399 : (prof.strandHexes[0] ?? 0x38bdf8)]
+            : [0xdbe7f2]
+        // Speed encodes route efficiency: effective signal velocity as a share of c (detours crawl, direct routes glide)
+        const { percentC } = opticalVelocity(v.corridor.fiber.distanceKm, v.corridor.fiber.latencyMs)
+        const efficiency = Math.min(1.25, Math.max(0.45, (percentC || 60) / 60))
         specs.push({
           pts,
-          count: v.isActive ? 520 : v.isHov ? 180 : Math.round(40 + Math.min(110, Math.sqrt(mbps) * 14)),
+          count: v.isActive ? 540 : v.isHov ? 180 : Math.round(40 + Math.min(110, Math.sqrt(mbps) * 14)),
           colors,
+          lanes: triLanes ? carrierHexes.length : 1,
+          trainSize: v.isActive ? 5 : 4,
           alpha: (v.isActive ? 0.95 : v.isHov ? 0.9 : dim ? 0.28 : 0.72) * lensArcOpacityScale,
-          speed: 12,
+          speed: 12 * efficiency,
           reverseFrac: 0.3,
           spread: (v.isActive ? 2.3 : 1.25) * flowScale,
           size: v.isActive ? 3.0 : 2.4,
