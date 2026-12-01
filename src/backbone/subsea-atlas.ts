@@ -85,14 +85,14 @@ export const GLOBAL_SUBSEA_ATLAS: readonly AmbientCable[] = [
   { id: 'amb:ncp', name: 'New Cross Pacific', region: 'transpac', strands: 3, waypoints: [[121.85, 31.05], [130, 31.5], [142, 35.2], [162, 41.2], [-174, 44.5], [-148, 44.8], [-124.0, 45.5]] },
   { id: 'amb:jupiter', name: 'JUPITER', region: 'transpac', strands: 3, waypoints: [[139.95, 34.98], [155, 36.2], [176, 38.0], [-162, 37.8], [-139, 36.2], [-118.4, 33.94]] },
   { id: 'amb:unity', name: 'Unity / EAC-Pacific', region: 'transpac', strands: 2, waypoints: [[139.95, 34.98], [158, 33.0], [-176, 33.2], [-152, 33.5], [-132, 34.0], [-118.4, 33.94]] },
-  { id: 'amb:plcn', name: 'PLCN / HK-Americas', region: 'transpac', strands: 3, waypoints: [[114.17, 22.32], [120.8, 21.6], [128.5, 22.8], [145, 25.5], [168, 28.0], [-168, 29.8], [-142, 31.5], [-118.4, 33.94]] },
-  { id: 'amb:guam-lax', name: 'HK-Guam-Hawaii-LA', region: 'transpac', strands: 2, waypoints: [[121.56, 25.03], [132, 18.5], [144.79, 13.44], [168, 17.5], [-157.86, 21.31], [-138, 27.5], [-118.4, 33.94]] },
+  { id: 'amb:plcn', name: 'PLCN / HK-Americas', region: 'transpac', strands: 3, waypoints: [[114.27, 22.29], [120.8, 21.2], [128.5, 22.8], [145, 25.5], [168, 28.0], [-168, 29.8], [-142, 31.5], [-118.42, 33.88]] },
+  { id: 'amb:guam-lax', name: 'HK-Guam-Hawaii-LA', region: 'transpac', strands: 2, waypoints: [[121.84, 24.86], [124.2, 23.4], [132, 18.5], [144.79, 13.44], [168, 17.5], [-157.86, 21.31], [-138, 27.5], [-118.42, 33.88]] },
   { id: 'amb:syd-hnl', name: 'Southern Cross / Hawaiki', region: 'oceania', strands: 2, waypoints: [[151.21, -33.87], [174.76, -36.85], [-176, -16], [-166, 4], [-157.86, 21.31], [-136, 31], [-122.42, 37.77]] },
-  { id: 'amb:tyo-gum-syd', name: 'JGA-North / South', region: 'oceania', strands: 2, waypoints: [[139.95, 34.98], [143.5, 24.5], [144.79, 13.44], [150, -4], [154, -20], [151.21, -33.87]] },
+  { id: 'amb:tyo-gum-syd', name: 'JGA-North / South', region: 'oceania', strands: 2, waypoints: [[139.96, 34.96], [143.5, 24.5], [144.79, 13.44], [150, -4], [154, -20], [151.21, -33.87]] },
 
   // Intra-Asia dense optical corridors
-  { id: 'amb:apg', name: 'APG', region: 'asia', strands: 3, waypoints: [[103.82, 1.35], [107.8, 6.5], [111.5, 13.5], [114.17, 22.32], [121.56, 25.03], [131.5, 30.2], [139.95, 34.98]] },
-  { id: 'amb:sjc2', name: 'SJC2', region: 'asia', strands: 3, waypoints: [[103.82, 1.35], [108.5, 5.2], [113.5, 12.8], [115.6, 20.8], [121.56, 25.03], [129.07, 35.18], [139.95, 34.98]] },
+  { id: 'amb:apg', name: 'APG', region: 'asia', strands: 3, waypoints: [[103.82, 1.35], [107.8, 6.5], [111.5, 13.5], [114.27, 22.29], [118.4, 22.7], [121.41, 25.17], [131.5, 30.2], [139.96, 34.96]] },
+  { id: 'amb:sjc2', name: 'SJC2', region: 'asia', strands: 3, waypoints: [[103.64, 1.32], [108.5, 5.2], [113.5, 12.8], [115.6, 20.8], [121.2, 21.1], [122.6, 24.5], [121.84, 24.86], [126.5, 29.8], [134.8, 32.8], [139.96, 34.96]] },
   { id: 'amb:eac', name: 'EAC-C2C', region: 'asia', strands: 2, waypoints: [[103.82, 1.35], [111, 7.5], [119.5, 14.5], [122.5, 22.2], [125.5, 28.5], [135.5, 33.0], [139.95, 34.98]] },
   { id: 'amb:sin-per', name: 'INDIGO-West', region: 'oceania', strands: 2, waypoints: [[103.82, 1.35], [105.5, -8.5], [110, -21], [115.86, -31.95], [134, -36.5], [151.21, -33.87]] },
 
@@ -139,6 +139,57 @@ export function classifyMacroRegion(p: [number, number]): MacroRegion {
  * Compute realistic ocean-aware waypoints between any two stations worldwide so probe fibers
  * follow genuine subsea corridors (Trans-Pacific, Trans-Atlantic, Indian Ocean/Suez, EllaLink, Southern Cross, etc.).
  */
+export interface CableLandingStation {
+  id: string
+  name: string
+  nameZh: string
+  coords: [number, number]
+  cables: string
+}
+
+/** Authentic real-world submarine Cable Landing Stations (CLS) at exact coastal beach coordinates. */
+export const REAL_CABLE_LANDING_STATIONS: readonly CableLandingStation[] = [
+  { id: 'cls:tko', name: 'Tseung Kwan O CLS', nameZh: '香港将军澳 CLS', coords: [114.27, 22.29], cables: 'PLCN · APG · SJC2 · AAE-1' },
+  { id: 'cls:tamsui', name: 'Tamsui / Bali CLS', nameZh: '台北淡水 CLS', coords: [121.41, 25.17], cables: 'TPE · APG · SJC2' },
+  { id: 'cls:toucheng', name: 'Toucheng CLS', nameZh: '宜兰头城 CLS', coords: [121.84, 24.86], cables: 'PLCN · APG · EAC-C2C' },
+  { id: 'cls:chikura', name: 'Chikura CLS', nameZh: '千叶千仓 CLS', coords: [139.96, 34.96], cables: 'FASTER · JUPITER · Unity · SJC' },
+  { id: 'cls:shima', name: 'Shima CLS', nameZh: '三重志摩 CLS', coords: [136.86, 34.33], cables: 'FASTER · JUPITER · APG' },
+  { id: 'cls:chongming', name: 'Chongming CLS', nameZh: '上海崇明 CLS', coords: [121.85, 31.52], cables: 'NCP · TPE · APG' },
+  { id: 'cls:tuas', name: 'Tuas CLS', nameZh: '新加坡大士 CLS', coords: [103.64, 1.32], cables: 'SEA-ME-WE 5 · AAE-1 · SJC2' },
+  { id: 'cls:hermosa', name: 'Hermosa / El Segundo CLS', nameZh: '洛杉矶海滩 CLS', coords: [-118.42, 33.88], cables: 'PLCN · JUPITER · Unity' },
+  { id: 'cls:bandon', name: 'Tierra del Mar / Bandon CLS', nameZh: '俄勒冈登陆站 CLS', coords: [-123.97, 45.20], cables: 'FASTER · NCP · JUPITER' },
+  { id: 'cls:marseille', name: 'Marseille CLS', nameZh: '马赛登陆站 CLS', coords: [5.35, 43.29], cables: 'SEA-ME-WE 5 · AAE-1 · PEACE' },
+  { id: 'cls:bude', name: 'Bude CLS', nameZh: '英国布德 CLS', coords: [-4.55, 50.83], cables: 'Grace Hopper · AEC-2' },
+]
+
+/** Infer authentic real-world submarine or terrestrial backbone system name between two coordinates. */
+export function inferSubseaCableLabel(a: [number, number], b: [number, number]): string {
+  const km = geoDistance(a, b) * 6371
+  if (km < 160) return '跨境陆缆 / 城域光纤'
+  const ra = classifyMacroRegion(a)
+  const rb = classifyMacroRegion(b)
+  const pairHas = (r1: MacroRegion, r2: MacroRegion) => (ra === r1 && rb === r2) || (ra === r2 && rb === r1)
+  if (pairHas('east-asia', 'north-america')) {
+    const na = ra === 'north-america' ? a : b
+    const as = ra === 'east-asia' ? a : b
+    if (na[1] > 41) return 'FASTER / NCP 海缆'
+    if (as[0] > 130) return 'JUPITER / Unity 海缆'
+    return 'PLCN / JUPITER 海缆'
+  }
+  if (pairHas('east-asia', 'europe')) return 'SEA-ME-WE 5 / AAE-1 海缆'
+  if (pairHas('europe', 'north-america')) return 'Grace Hopper / MAREA 海缆'
+  if (ra === 'east-asia' && rb === 'east-asia') {
+    if (km < 950) return 'APG / EAC-C2C 海缆'
+    return 'APG / SJC2 东亚海缆'
+  }
+  if (ra === 'north-america' && rb === 'north-america') {
+    if (Math.abs(a[0] - b[0]) < 8) return 'US I-5 西海岸陆缆'
+    return 'US I-10 / I-80 跨洲陆缆'
+  }
+  if (ra === 'europe' && rb === 'europe') return '泛欧陆缆骨干'
+  return '国际海底光缆'
+}
+
 export function buildRealisticCorridorWaypoints(a: [number, number], b: [number, number]): [number, number][] {
   const km = geoDistance(a, b) * 6371
   if (km < 160) return [a, b]
@@ -149,18 +200,50 @@ export function buildRealisticCorridorWaypoints(a: [number, number], b: [number,
   const orient = (firstRegion: MacroRegion, pts: [number, number][]): [number, number][] =>
     ra === firstRegion ? pts : pts.reverse()
 
-  // 1. East Asia <-> North America (Trans-Pacific ocean arc via off-Japan & North Pacific)
+  // 1. East Asia <-> North America (Authentic Trans-Pacific seabed routing: Bashi Channel -> Chikura/Japan Trench -> North/Central Pacific -> Hermosa/Oregon CLS)
   if (pairHas('east-asia', 'north-america')) {
     const start = ra === 'east-asia' ? a : b
     const end = ra === 'east-asia' ? b : a
-    const northBias = end[1] > 42 ? 5.5 : 1.5
-    const wp1: [number, number] = start[0] < 130
-      ? [131.5, Math.max(24.5, start[1] + 5.5)]
-      : [start[0] + 6, start[1] + 2.5]
-    const wp2: [number, number] = [154, Math.min(44, 34.5 + northBias)]
-    const wp3: [number, number] = [-168, Math.min(46, 37.8 + northBias)]
-    const wp4: [number, number] = [-138, Math.min(46, (end[1] + 36) * 0.5 + northBias * 0.4)]
-    return orient('east-asia', [start, wp1, wp2, wp3, wp4, end])
+    const isNorthUS = end[1] > 41
+    const isEastUS = end[0] > -104
+    const landingUS: [number, number] = isNorthUS ? [-124.0, 45.2] : [-118.42, 33.88]
+
+    const eastPts: [number, number][] = [start]
+    if (start[0] < 118 && start[1] < 24.5) {
+      // Shenzhen / Hong Kong -> Tseung Kwan O offshore -> Bashi Channel (strictly south of Taiwan) -> East of Okinawa
+      eastPts.push([114.5, 22.1], [120.75, 21.15], [128.5, 24.2], [140.8, 33.6])
+    } else if (start[0] < 126 && start[1] >= 24.0 && start[1] <= 26.5) {
+      // Taipei -> Toucheng CLS -> Philippine Sea -> South of Japan
+      eastPts.push([122.1, 24.9], [131.0, 27.5], [141.2, 34.0])
+    } else if (start[0] < 132) {
+      // Shanghai / East China -> East China Sea -> South of Kyushu -> Chikura offshore
+      eastPts.push([125.5, 30.8], [134.5, 31.8], [141.5, 34.5])
+    } else {
+      // Tokyo / Osaka -> Chikura CLS offshore
+      eastPts.push([140.4, 34.8])
+    }
+
+    const oceanPts: [number, number][] = isNorthUS
+      ? [
+          [156.5, 39.8],
+          [178.0, 43.8],
+          [-160.0, 45.5],
+          [-138.0, 45.6],
+          landingUS,
+        ]
+      : [
+          [157.5, 35.6],
+          [179.0, 36.6],
+          [-158.0, 36.2],
+          [-136.0, 35.2],
+          landingUS,
+        ]
+
+    const tailPts: [number, number][] = isEastUS
+      ? [[-112.0, 33.4], [-104.0, 32.3], end]
+      : [end]
+
+    return orient('east-asia', [...eastPts, ...oceanPts, ...tailPts])
   }
 
   // 2. Europe <-> North America (Trans-Atlantic ocean arc via North Atlantic)
@@ -192,11 +275,26 @@ export function buildRealisticCorridorWaypoints(a: [number, number], b: [number,
     return orient('north-america', [na, [-74, 18], [-54, 6], [-40, -10], sa])
   }
 
-  // 5. East Asia <-> Europe (Southern ocean route via Malacca / Indian Ocean / Suez)
+  // 5. East Asia <-> Europe (Authentic SEA-ME-WE 5 / AAE-1 maritime route: SCS -> Singapore -> Malacca -> Sri Lanka -> Red Sea -> Suez -> Med -> Marseille)
   if (pairHas('east-asia', 'europe')) {
     const start = ra === 'east-asia' ? a : b
     const end = ra === 'east-asia' ? b : a
-    return orient('east-asia', [start, [103.8, 1.5], [78, 10], [43.5, 13], [32.5, 30], [16, 36.5], end])
+    const pts: [number, number][] = [
+      start,
+      [113.5, 13.5],
+      [103.64, 1.32],
+      [98.5, 5.2],
+      [80.5, 5.5],
+      [60.5, 13.5],
+      [43.3, 12.6],
+      [38.2, 20.5],
+      [32.55, 29.97],
+      [18.5, 35.2],
+      [9.5, 40.5],
+      [5.35, 43.29],
+      end,
+    ]
+    return orient('east-asia', pts)
   }
 
   // 6. Europe <-> Middle East or South Asia (Mediterranean -> Suez -> Red Sea)
@@ -241,8 +339,29 @@ export function buildRealisticCorridorWaypoints(a: [number, number], b: [number,
     return orient('europe', pts)
   }
 
-  // 10. Intra-Asia subsea curves (hug ocean offshore)
+  // 10. Intra-Asia authentic subsea maritime curves (Taiwan Strait / Bashi Channel / Okinawa Trough)
   if (ra === 'east-asia' && rb === 'east-asia' && km >= 260) {
+    const lowLat = Math.min(a[1], b[1])
+    const highLat = Math.max(a[1], b[1])
+    const lowLon = Math.min(a[0], b[0])
+    const highLon = Math.max(a[0], b[0])
+    // Pearl River Delta <-> Taiwan (Taiwan Strait South -> Tamsui/Bali offshore)
+    if (lowLon >= 112 && highLon <= 123 && lowLat >= 21 && highLat <= 26.5) {
+      const west = a[0] < b[0] ? a : b
+      const east = a[0] < b[0] ? b : a
+      const pts: [number, number][] = [west, [114.6, 22.0], [118.4, 22.5], [120.3, 24.3], east]
+      return a[0] < b[0] ? pts : pts.reverse()
+    }
+    // Pearl River Delta / Taiwan <-> Japan (East of Taiwan -> Okinawa Trough -> South of Kyushu -> Chikura)
+    if (highLon >= 134 && lowLon <= 124 && lowLat >= 20) {
+      const west = a[0] < b[0] ? a : b
+      const east = a[0] < b[0] ? b : a
+      const pts: [number, number][] =
+        west[0] < 118
+          ? [west, [114.6, 22.0], [120.8, 21.3], [125.0, 24.8], [131.5, 29.8], [137.5, 33.4], east]
+          : [west, [122.4, 25.0], [128.5, 27.8], [135.5, 32.5], east]
+      return a[0] < b[0] ? pts : pts.reverse()
+    }
     const midLon = (a[0] + b[0]) * 0.5 + (a[1] < 10 || b[1] < 10 ? 3.2 : 1.9)
     const midLat = (a[1] + b[1]) * 0.5 - (a[1] < 10 || b[1] < 10 ? 1.5 : 0.8)
     return [a, [midLon, midLat], b]

@@ -17,7 +17,14 @@ import {
 } from './backbone-model'
 import { resolveFiberCarrier, resolveStationCarrier, type CarrierProfile } from './carrier-tier'
 import type { BackboneFocusTarget } from './BackboneMap'
-import { GLOBAL_HUB_DOTS, GLOBAL_SUBSEA_ATLAS, sampleSmoothCable } from './subsea-atlas'
+import {
+  GLOBAL_HUB_DOTS,
+  GLOBAL_SUBSEA_ATLAS,
+  REAL_CABLE_LANDING_STATIONS,
+  buildRealisticCorridorWaypoints,
+  inferSubseaCableLabel,
+  sampleSmoothCable,
+} from './subsea-atlas'
 import {
   analyzeVisitorRoute,
   fetchLiveVisitorBundle,
@@ -37,6 +44,10 @@ import {
   readStoredGlobeMapStyle,
   type GlobeMapStyle,
 } from './globe-tiles'
+import {
+  buildSurfaceRibbonGeometry,
+  createCartographicCableMaterial,
+} from './globe-beams'
 import {
   buildMemberGlobeOverlay,
   compactMemberClientIps,
@@ -114,6 +125,7 @@ interface ProjectedApexTag {
   profile: CarrierProfile
   latencyMs: number
   isFault: boolean
+  cableLabel?: string
 }
 
 const GLOBE_RADIUS = 100
@@ -436,58 +448,8 @@ function getEarthTextures(): {
   return cachedEarthTextures
 }
 
-/** Build subtle inclined SpaceX/Astronomical Orbital HUD Gimbal Ring + degree tick marks. */
-function buildOrbitalGimbalGroup(): THREE.Group {
-  const gimbal = new THREE.Group()
-  const makeRing = (radius: number, tiltX: number, tiltZ: number, opacity: number, withTicks: boolean) => {
-    const g = new THREE.Group()
-    const segs = 128
-    const pts: THREE.Vector3[] = []
-    for (let i = 0; i <= segs; i++) {
-      const a = (i / segs) * Math.PI * 2
-      pts.push(new THREE.Vector3(Math.cos(a) * radius, 0, Math.sin(a) * radius))
-    }
-    const geo = new THREE.BufferGeometry().setFromPoints(pts)
-    const mat = new THREE.LineBasicMaterial({
-      color: 0x7dd3fc,
-      transparent: true,
-      opacity,
-      depthWrite: false,
-    })
-    g.add(new THREE.Line(geo, mat))
-
-    if (withTicks) {
-      const tickPts: THREE.Vector3[] = []
-      for (let d = 0; d < 360; d += 5) {
-        const a = (d * Math.PI) / 180
-        const len = d % 30 === 0 ? 3.2 : d % 15 === 0 ? 1.8 : 0.9
-        tickPts.push(
-          new THREE.Vector3(Math.cos(a) * radius, 0, Math.sin(a) * radius),
-          new THREE.Vector3(Math.cos(a) * (radius + len), 0, Math.sin(a) * (radius + len)),
-        )
-      }
-      const tickGeo = new THREE.BufferGeometry().setFromPoints(tickPts)
-      g.add(
-        new THREE.LineSegments(
-          tickGeo,
-          new THREE.LineBasicMaterial({ color: 0x94a3b8, transparent: true, opacity: opacity * 1.15, depthWrite: false }),
-        ),
-      )
-    }
-
-    g.rotation.x = tiltX
-    g.rotation.z = tiltZ
-    return g
-  }
-
-  gimbal.add(makeRing(GLOBE_RADIUS * 1.17, 0.24, -0.14, 0.16, true))
-  gimbal.add(makeRing(GLOBE_RADIUS * 1.24, -0.36, 0.22, 0.09, false))
-  return gimbal
-}
-
 /**
- * Pure Spherical Great-Circle SLERP Arch (Stripe / GitHub Globe math):
- * Guaranteed smooth geodesic curvature with ZERO antimeridian kinks or fishhook loops.
+ * Pure Spherical Great-Circle SLERP Arch (used for visitor route & member overlay hops).
  */
 function buildGreatCircleArc(
   fromCoords: [number, number],
@@ -525,31 +487,6 @@ function buildGreatCircleArc(
     apex3d: points3d[Math.floor(segments / 2)],
     angleRad: omega,
   }
-}
-
-function build3DCurvePoints(samples: readonly [number, number][], maxLift: number): THREE.Vector3[] {
-  const n = samples.length
-  const last = Math.max(1, n - 1)
-  return samples.map(([lon, lat], i) => {
-    const t = i / last
-    const lift = maxLift * Math.pow(Math.sin(Math.PI * t), 0.9)
-    return latLonToVec3(lon, lat, GLOBE_RADIUS + 0.35 + lift)
-  })
-}
-
-/** Offset a 3D great-circle arch smoothly along its binormal for tight parallel optical filaments. */
-function offsetCurveLaterally(points: THREE.Vector3[], lateralAmount: number): THREE.Vector3[] {
-  const n = points.length
-  const last = Math.max(1, n - 1)
-  return points.map((pt, i) => {
-    const prev = points[Math.max(0, i - 1)]
-    const next = points[Math.min(last, i + 1)]
-    const tangent = new THREE.Vector3().subVectors(next, prev).normalize()
-    const radial = pt.clone().normalize()
-    const binormal = new THREE.Vector3().crossVectors(tangent, radial).normalize()
-    const taper = Math.sin(Math.PI * (i / last))
-    return pt.clone().addScaledVector(binormal, lateralAmount * taper)
-  })
 }
 
 /**
@@ -913,19 +850,38 @@ export function BackboneGlobe3D({
     items: Array<{ curvePts: THREE.Vector3[]; speed: number; phase: number; dir: number }>
   } | null>(null)
   const pulseRingsRef = useRef<Array<{ mesh: THREE.Mesh; baseScale: number; phase: number; speed: number }>>([])
+  const clsMarkersRef = useRef<THREE.Mesh[]>([])
 
   const fleetDefaultCenter = useMemo(() => computeFleetDefaultCenter(graph.hubs), [graph.hubs])
   const hasCenteredFleetRef = useRef(graph.realStationCount > 0)
 
+  const initialViewOverride = useMemo(() => {
+    try {
+      const sp = new URLSearchParams(window.location.search)
+      const lon = sp.get('lon')
+      const lat = sp.get('lat')
+      const z = sp.get('zoom')
+      return {
+        lon: lon !== null && Number.isFinite(Number(lon)) ? Number(lon) : null,
+        lat: lat !== null && Number.isFinite(Number(lat)) ? Number(lat) : null,
+        zoom: z !== null && Number.isFinite(Number(z)) ? clampBackboneZoom(Number(z), BACKBONE_3D_ZOOM_MAX) : null,
+      }
+    } catch {
+      return { lon: null, lat: null, zoom: null }
+    }
+  }, [])
+
   const camStateRef = useRef({
-    lon: focusTarget ? focusTarget.coords[0] : fleetDefaultCenter[0],
-    lat: focusTarget ? Math.max(-62, Math.min(62, focusTarget.coords[1])) : fleetDefaultCenter[1],
+    lon: initialViewOverride.lon ?? (focusTarget ? focusTarget.coords[0] : fleetDefaultCenter[0]),
+    lat:
+      initialViewOverride.lat ??
+      (focusTarget ? Math.max(-62, Math.min(62, focusTarget.coords[1])) : fleetDefaultCenter[1]),
     targetLon: null as number | null,
     targetLat: null as number | null,
     velLon: 0,
     velLat: 0,
-    zoom,
-    targetZoom: zoom,
+    zoom: initialViewOverride.zoom ?? zoom,
+    targetZoom: initialViewOverride.zoom ?? zoom,
     tilt: horizonTilt ? 1 : 0,
     targetTilt: horizonTilt ? 1 : 0,
   })
@@ -968,19 +924,28 @@ export function BackboneGlobe3D({
   }, [horizonTilt])
 
   useEffect(() => {
-    if (!hasCenteredFleetRef.current && graph.realStationCount > 0 && !focusTarget) {
+    if (
+      !hasCenteredFleetRef.current &&
+      graph.realStationCount > 0 &&
+      !focusTarget &&
+      initialViewOverride.lon === null &&
+      initialViewOverride.lat === null
+    ) {
       hasCenteredFleetRef.current = true
       camStateRef.current.targetLon = fleetDefaultCenter[0]
       camStateRef.current.targetLat = fleetDefaultCenter[1]
     }
-  }, [graph.realStationCount, fleetDefaultCenter, focusTarget])
+  }, [graph.realStationCount, fleetDefaultCenter, focusTarget, initialViewOverride.lon, initialViewOverride.lat])
 
+  const prevResetSignalRef = useRef(resetSignal)
   useEffect(() => {
+    if (resetSignal === prevResetSignalRef.current) return
+    prevResetSignalRef.current = resetSignal
     camStateRef.current.targetLon = fleetDefaultCenter[0]
     camStateRef.current.targetLat = fleetDefaultCenter[1]
     camStateRef.current.velLon = 0
     camStateRef.current.velLat = 0
-  }, [resetSignal])
+  }, [resetSignal, fleetDefaultCenter])
 
   useEffect(() => {
     if (!focusTarget) return
@@ -1023,6 +988,9 @@ export function BackboneGlobe3D({
       points3d: THREE.Vector3[]
       apex3d: THREE.Vector3
       surface3d: THREE.Vector3[]
+      realSurface3d: THREE.Vector3[]
+      realMid3d: THREE.Vector3
+      realCableLabel: string
       hasRealChain: boolean
       allOffline: boolean
     }> = []
@@ -1054,6 +1022,26 @@ export function BackboneGlobe3D({
           ? 0.88
           : 0.96
       const { points3d, surface3d, apex3d } = buildGreatCircleArc(fHub.coords, tHub.coords, 72, liftScale)
+      const realisticSamples = sampleSmoothCable(buildRealisticCorridorWaypoints(fHub.coords, tHub.coords), 16)
+      const realSurface3d = realisticSamples.map(([lon, lat]) => latLonToVec3(lon, lat, GLOBE_RADIUS + 0.22))
+      // Compute true physical arc-length 50% midpoint so ocean cable pills sit cleanly in open ocean, never over coastal cities!
+      let realMid3d = realSurface3d[Math.floor(realSurface3d.length / 2)] ?? apex3d
+      if (realSurface3d.length >= 2) {
+        let totalLen = 0
+        for (let i = 1; i < realSurface3d.length; i++) totalLen += realSurface3d[i].distanceTo(realSurface3d[i - 1])
+        const halfLen = totalLen * 0.5
+        let acc = 0
+        for (let i = 1; i < realSurface3d.length; i++) {
+          const seg = realSurface3d[i].distanceTo(realSurface3d[i - 1])
+          if (acc + seg >= halfLen) {
+            const frac = seg > 1e-5 ? (halfLen - acc) / seg : 0
+            realMid3d = realSurface3d[i - 1].clone().lerp(realSurface3d[i], frac)
+            break
+          }
+          acc += seg
+        }
+      }
+      const realCableLabel = inferSubseaCableLabel(fHub.coords, tHub.coords)
 
       const allFiberIds = new Set<string>()
       const allStationIds = new Set<string>()
@@ -1078,6 +1066,9 @@ export function BackboneGlobe3D({
         points3d,
         apex3d,
         surface3d,
+        realSurface3d,
+        realMid3d,
+        realCableLabel,
         hasRealChain,
         allOffline: !anyHealthy,
       })
@@ -1163,12 +1154,69 @@ export function BackboneGlobe3D({
     const rayLines: Array<{ line: THREE.Line; fiberId: string }> = []
     const particleItems: Array<{ curvePts: THREE.Vector3[]; speed: number; phase: number; dir: number; color: THREE.Color }> = []
     const pulseRings: Array<{ mesh: THREE.Mesh; baseScale: number; phase: number; speed: number }> = []
+    const clsMarkers: THREE.Mesh[] = []
     const focusHubCode = hovHub || selHub
     const lensArcOpacityScale = activeLens === 'visitor' ? 0.14 : activeLens === 'heatmap' ? 0.72 : 1.0
 
-    // 1. SCULPTURAL VOLUMETRIC GREAT-CIRCLE CORRIDOR ARCHES (1 clean beam per hub-pair!)
+    // 0. BOLD GLOBAL PARADIGM LAYERS (Real TeleGeography Subsea Map / Wavefront / Constellation / Biolum)
+    if (activeLens !== 'visitor') {
+      // Authentic TeleGeography submarine cable color palette (distinct real-world cable systems, zero neon glow!)
+      const realAtlasPalette = [
+        0x2dd4bf, // teal
+        0x38bdf8, // ocean sky
+        0xf59e0b, // amber gold
+        0xfb7185, // coral rose
+        0x818cf8, // indigo
+        0x34d399, // emerald
+        0xe879f9, // orchid
+        0xf97316, // tangerine
+      ]
+      SAMPLED_AMBIENT.forEach((cable, cIdx) => {
+        const surfPts = cable.samples.map(([lon, lat]) => latLonToVec3(lon, lat, GLOBE_RADIUS + 0.16))
+        const isMainOcean = cable.region === 'transpac' || cable.region === 'asia'
+        const ribGeo = buildSurfaceRibbonGeometry(surfPts, isMainOcean ? 0.30 : 0.24, 0.0, true)
+        const cHex = realAtlasPalette[cIdx % realAtlasPalette.length]
+        const ribMat = createCartographicCableMaterial({
+          colorHex: cHex,
+          casingHex: 0x040914,
+          opacity: isMainOcean ? 0.58 : 0.44,
+        })
+        shaderMats.push(ribMat)
+        const ambMesh = new THREE.Mesh(ribGeo, ribMat)
+        ambMesh.renderOrder = 2
+        group.add(ambMesh)
+      })
+
+      // Authentic coastal Cable Landing Station (CLS) circular map symbols directly on real landing beaches
+      const zVec = new THREE.Vector3(0, 0, 1)
+      for (const cls of REAL_CABLE_LANDING_STATIONS) {
+        const pos = latLonToVec3(cls.coords[0], cls.coords[1], GLOBE_RADIUS + 0.44)
+        const norm = pos.clone().normalize()
+        const outerDot = new THREE.Mesh(
+          new THREE.CircleGeometry(0.62, 20),
+          new THREE.MeshBasicMaterial({ color: 0x040b16, transparent: true, opacity: 0.96, side: THREE.DoubleSide, depthWrite: false }),
+        )
+        outerDot.position.copy(pos)
+        outerDot.quaternion.setFromUnitVectors(zVec, norm)
+        outerDot.renderOrder = 7
+        group.add(outerDot)
+        clsMarkers.push(outerDot)
+
+        const innerDot = new THREE.Mesh(
+          new THREE.CircleGeometry(0.36, 20),
+          new THREE.MeshBasicMaterial({ color: 0xf8fafc, transparent: true, opacity: 0.98, side: THREE.DoubleSide, depthWrite: false }),
+        )
+        innerDot.position.copy(norm.clone().multiplyScalar(GLOBE_RADIUS + 0.46))
+        innerDot.quaternion.setFromUnitVectors(zVec, norm)
+        innerDot.renderOrder = 8
+        group.add(innerDot)
+        clsMarkers.push(innerDot)
+      }
+    }
+
+    // 1. AUTHENTIC TELEGEOGRAPHY GIS SUBSEA & TERRESTRIAL CORRIDOR CABLES (1 crisp vector cable per hub-pair)
     curves.forEach((corridor, idx) => {
-      const { fiber, allFiberIds, allStationIds, fromCode, toCode, profile, points3d, surface3d, allOffline, hasRealChain } = corridor
+      const { fiber, allFiberIds, allStationIds, fromCode, toCode, profile, realSurface3d, allOffline, hasRealChain } = corridor
       const isActive = [...allFiberIds].some((id) => r.activeFiberIds.has(id))
       const isFault = allOffline || [...allFiberIds].every((id) => r.faultFiberIds.has(id))
       const isHubFocus = !!focusHubCode && (fromCode === focusHubCode || toCode === focusHubCode)
@@ -1182,156 +1230,43 @@ export function BackboneGlobe3D({
       const isIepl = !isFault && profile.kind === 'iepl'
       const activeHop = isActive ? r.hops.find((h) => allFiberIds.has(h.fiberId)) : null
       const dir = activeHop && activeHop.fromCode !== fromCode ? -1.0 : 1.0
-      const mainCurve = new THREE.CatmullRomCurve3(points3d)
 
-      // Palette per tier: smooth 3-stop optical light gradient
-      const [cStart, cMid, cEnd] = isFault
-        ? [0xf43f5e, 0xfb7185, 0xf43f5e]
-        : isTri
-          ? [0x38bdf8, 0xa78bfa, 0xf0cc82]
-          : isIepl
-            ? [0x10b981, 0x34d399, 0x6ee7b7]
-            : [0x0ea5e9, 0x38bdf8, 0x818cf8]
+      const fHub = g.hubMap.get(fromCode)
+      const tHub = g.hubMap.get(toCode)
+      const hubBps =
+        (fHub?.stations.reduce((s, x) => s + x.uploadSpeed + x.downloadSpeed, 0) ?? 0) +
+        (tHub?.stations.reduce((s, x) => s + x.uploadSpeed + x.downloadSpeed, 0) ?? 0)
+      const bpsMbps = (hubBps * 8) / 1_000_000
+      const hasTraffic = bpsMbps > 0.4
+      const cableHex = isFault
+        ? 0xf43f5e
+        : isIepl
+          ? 0x10b981
+          : isTri
+            ? 0x38bdf8
+            : profile.kind === 'cmin2'
+              ? 0xf59e0b
+              : 0x60a5fa
+      const halfW = prominent ? 0.58 : isIepl ? 0.40 : 0.35
+      const rOff = prominent ? 0.14 : 0.08
+      const ribGeo = buildSurfaceRibbonGeometry(realSurface3d, halfW, rOff, true)
+      const ribMat = createCartographicCableMaterial({
+        colorHex: cableHex,
+        casingHex: 0x030812,
+        opacity: (prominent ? 0.98 : 0.88) * lensArcOpacityScale,
+        speed: hasTraffic ? (prominent ? 0.24 : 0.14) + Math.min(0.2, bpsMbps / 1500) : 0.0,
+        phase: (idx * 0.19) % 1,
+        direction: dir,
+        signalStrength: isFault ? 0 : prominent ? 0.85 : hasTraffic ? 0.45 : 0.0,
+        dashed: isFault,
+      })
+      shaderMats.push(ribMat)
+      const cableMesh = new THREE.Mesh(ribGeo, ribMat)
+      cableMesh.renderOrder = prominent ? 5 : 4
+      group.add(cableMesh)
 
-      if (isFault) {
-        // Restrained, crisp rose-coral dotted arch for offline corridor
-        const tubeGeo = new THREE.TubeGeometry(mainCurve, 56, prominent ? 0.14 : 0.1, 6, false)
-        const mat = createFlowingArcMaterial(cStart, {
-          colorMidHex: cMid,
-          colorEndHex: cEnd,
-          baseOpacity: prominent ? 0.58 : 0.36,
-          pulseStrength: 0,
-          speed: 0.15,
-          phase: 0,
-          dashed: true,
-        })
-        shaderMats.push(mat)
-        group.add(new THREE.Mesh(tubeGeo, mat))
-      } else if (prominent) {
-        // HERO ACTIVE / HOVERED CORRIDOR: Luminous volumetric core + soft atmospheric bloom jacket
-        const coreGeo = new THREE.TubeGeometry(mainCurve, 80, isTri ? 0.24 : 0.22, 8, false)
-        const coreMat = createFlowingArcMaterial(cStart, {
-          colorMidHex: cMid,
-          colorEndHex: cEnd,
-          baseOpacity: 0.52 * lensArcOpacityScale,
-          pulseStrength: 1.15 * lensArcOpacityScale,
-          speed: isIepl ? 0.32 : 0.24,
-          phase: (idx * 0.19) % 1,
-          direction: dir,
-        })
-        shaderMats.push(coreMat)
-        group.add(new THREE.Mesh(coreGeo, coreMat))
-
-        // Feathered outer optical glow jacket (cinematic bloom without whiteout)
-        const haloGeo = new THREE.TubeGeometry(mainCurve, 64, isTri ? 0.68 : 0.56, 8, false)
-        const haloMat = createFlowingArcMaterial(cStart, {
-          colorMidHex: cMid,
-          colorEndHex: cEnd,
-          baseOpacity: 0.15 * lensArcOpacityScale,
-          pulseStrength: 0.85 * lensArcOpacityScale,
-          speed: isIepl ? 0.32 : 0.24,
-          phase: (idx * 0.19) % 1,
-          direction: dir,
-          softHalo: true,
-        })
-        shaderMats.push(haloMat)
-        group.add(new THREE.Mesh(haloGeo, haloMat))
-
-        // For 3-ISP optimized hero corridor: 2 whisper-tight flanking filaments (Telecom Cyan & Mobile Gold)
-        if (isTri && activeLens !== 'visitor') {
-          const flanks: Array<[number, number, number]> = [
-            [-0.44, 0x38bdf8, 0.08],
-            [0.44, 0xf0cc82, 0.16],
-          ]
-          for (const [offset, hex, pOff] of flanks) {
-            const fCurve = new THREE.CatmullRomCurve3(offsetCurveLaterally(points3d, offset))
-            const fGeo = new THREE.TubeGeometry(fCurve, 72, 0.09, 6, false)
-            const fMat = createFlowingArcMaterial(hex, {
-              baseOpacity: 0.26 * lensArcOpacityScale,
-              pulseStrength: 0.9 * lensArcOpacityScale,
-              speed: 0.24,
-              phase: (idx * 0.19 + pOff) % 1,
-              direction: dir,
-            })
-            shaderMats.push(fMat)
-            group.add(new THREE.Mesh(fGeo, fMat))
-          }
-        }
-
-        // Delicate great-circle surface shadow projection beneath the active arch for 3D elevation depth
-        const surfGeo = new THREE.BufferGeometry().setFromPoints(surface3d)
-        group.add(
-          new THREE.Line(
-            surfGeo,
-            new THREE.LineBasicMaterial({ color: cStart, transparent: true, opacity: 0.16 * lensArcOpacityScale, depthWrite: false }),
-          ),
-        )
-      } else {
-        // AMBIENT FLEET CORRIDOR: Clean, cohesive constellation arch connecting every hub visibly
-        const ambGeo = new THREE.TubeGeometry(mainCurve, 60, 0.14, 6, false)
-        const ambMat = createFlowingArcMaterial(cStart, {
-          colorMidHex: cMid,
-          colorEndHex: cEnd,
-          baseOpacity: (isIepl ? 0.32 : 0.24) * lensArcOpacityScale,
-          pulseStrength: 0.78 * lensArcOpacityScale,
-          speed: isIepl ? 0.24 : 0.16,
-          phase: (idx * 0.23) % 1,
-          direction: dir,
-        })
-        shaderMats.push(ambMat)
-        group.add(new THREE.Mesh(ambGeo, ambMat))
-
-        // Whisper-soft outer sheen
-        const ambHaloGeo = new THREE.TubeGeometry(mainCurve, 44, 0.36, 6, false)
-        const ambHaloMat = createFlowingArcMaterial(cStart, {
-          colorMidHex: cMid,
-          colorEndHex: cEnd,
-          baseOpacity: 0.07 * lensArcOpacityScale,
-          pulseStrength: 0.4 * lensArcOpacityScale,
-          speed: isIepl ? 0.24 : 0.16,
-          phase: (idx * 0.23) % 1,
-          direction: dir,
-          softHalo: true,
-        })
-        shaderMats.push(ambHaloMat)
-        group.add(new THREE.Mesh(ambHaloGeo, ambHaloMat))
-      }
-
-      // Queue live-bandwidth GPU starstream particles flowing along each healthy corridor!
-      if (!isFault && activeLens !== 'visitor') {
-        const fHub = g.hubMap.get(fromCode)
-        const tHub = g.hubMap.get(toCode)
-        const hubBps =
-          (fHub?.stations.reduce((s, x) => s + x.uploadSpeed + x.downloadSpeed, 0) ?? 0) +
-          (tHub?.stations.reduce((s, x) => s + x.uploadSpeed + x.downloadSpeed, 0) ?? 0)
-        const bpsMbps = (hubBps * 8) / 1_000_000
-        const count = prominent
-          ? Math.min(22, Math.max(10, Math.round(bpsMbps / 28)))
-          : activeLens === 'heatmap'
-            ? Math.min(16, Math.max(6, Math.round(bpsMbps / 45)))
-            : Math.min(10, Math.max(4, Math.round(bpsMbps / 75)))
-        const baseSpeed = (prominent ? 0.24 : 0.14) + Math.min(0.22, bpsMbps / 1800)
-        const pColors = isTri
-          ? [new THREE.Color(0x7dd3fc), new THREE.Color(0xc4b5fd), new THREE.Color(0xfde68a)]
-          : isIepl
-            ? [new THREE.Color(0x6ee7b7), new THREE.Color(0x34d399)]
-            : activeLens === 'heatmap'
-              ? [new THREE.Color(0xfbbf24), new THREE.Color(0xfb7185)]
-              : [new THREE.Color(0xbae6fd), new THREE.Color(0x38bdf8)]
-
-        for (let k = 0; k < count; k++) {
-          particleItems.push({
-            curvePts: points3d,
-            speed: baseSpeed * (0.85 + (k % 3) * 0.14),
-            phase: (k / count + idx * 0.13) % 1,
-            dir,
-            color: pColors[k % pColors.length],
-          })
-        }
-      }
-
-      // Invisible raycast spine for hover & click-to-cut
-      const spineGeo = new THREE.BufferGeometry().setFromPoints(points3d)
+      // Invisible raycast spine along the real cable path for hover & shift-click fault drill
+      const spineGeo = new THREE.BufferGeometry().setFromPoints(realSurface3d)
       const spineLine = new THREE.Line(
         spineGeo,
         new THREE.LineBasicMaterial({ transparent: true, opacity: 0.0, depthWrite: false }),
@@ -1591,11 +1526,11 @@ export function BackboneGlobe3D({
       pGeo.setAttribute('position', posAttr)
       pGeo.setAttribute('color', new THREE.BufferAttribute(pCol, 3))
       const pMat = new THREE.PointsMaterial({
-        size: activeLens === 'heatmap' ? 5.6 : 4.2,
+        size: activeLens === 'heatmap' ? 4.8 : 2.8,
         map: getGlowDotTexture(),
         vertexColors: true,
         transparent: true,
-        opacity: 0.94,
+        opacity: 0.92,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
@@ -1613,7 +1548,7 @@ export function BackboneGlobe3D({
     // 3. 3D HOLOGRAPHIC CITY BANDWIDTH SPIRES (1 slender optical skyline column per server!) + LENS AURAS
     const upAxis = new THREE.Vector3(0, 1, 0)
     const zAxis = new THREE.Vector3(0, 0, 1)
-    for (const hub of g.hubs) {
+    if (activeLens === 'heatmap') for (const hub of g.hubs) {
       const onlineStations = hub.stations.filter((s) => s.online && !cuts.has(s.id))
       const online = onlineStations.length > 0
       const [lon, lat] = hub.coords
@@ -1621,32 +1556,12 @@ export function BackboneGlobe3D({
       const hubNormal = hubPos.clone().normalize()
       const totalBps = hub.stations.reduce((acc, s) => acc + s.uploadSpeed + s.downloadSpeed, 0)
       const hubMbps = (totalBps * 8) / 1_000_000
-      const isVisitorHopHub =
-        activeLens === 'visitor' &&
-        Boolean(
-          vAnalysis &&
-            (vAnalysis.matchedStation?.code === hub.code ||
-              vAnalysis.hops.some((h) => h.stationId && hub.stations.some((s) => s.id === h.stationId))),
-        )
 
-      // A) Lens-Specific Surface Territory / Thermal Aura + Pulsing Sonar Ring
-      let auraHex = !online ? 0xf43f5e : 0x38bdf8
-      let auraRadius = hub.realCount > 4 ? 2.4 : 1.5
-      let auraOpacity = 0.28
-      if (activeLens === 'visitor') {
-        auraHex = !online ? 0xf43f5e : isVisitorHopHub ? 0x34d399 : 0x475569
-        auraRadius = isVisitorHopHub ? 4.6 : 1.7
-        auraOpacity = isVisitorHopHub ? 0.38 : 0.14
-      } else if (activeLens === 'heatmap') {
-        const heatNorm = Math.min(1, hubMbps / 550)
-        auraHex = !online ? 0xf43f5e : heatNorm > 0.62 ? 0xfb7185 : heatNorm > 0.28 ? 0xf59e0b : 0x38bdf8
-        auraRadius = 3.2 + heatNorm * 7.5
-        auraOpacity = 0.38
-      } else {
-        const hasTri = hub.stations.some((s) => resolveStationCarrier(s).kind === 'tri-premium')
-        const hasIepl = hub.stations.some((s) => resolveStationCarrier(s).kind === 'iepl')
-        auraHex = !online ? 0xf43f5e : hasIepl ? 0x34d399 : hasTri ? 0x38bdf8 : 0x7dd3fc
-      }
+      // A) Heatmap Thermal Territory Aura + Pulsing Ring
+      const heatNorm = Math.min(1, hubMbps / 550)
+      const auraHex = !online ? 0xf43f5e : heatNorm > 0.62 ? 0xfb7185 : heatNorm > 0.28 ? 0xf59e0b : 0x38bdf8
+      const auraRadius = 3.2 + heatNorm * 7.5
+      const auraOpacity = 0.38
 
       const discGeo = new THREE.CircleGeometry(auraRadius, 32)
       const discMat = new THREE.MeshBasicMaterial({
@@ -1662,9 +1577,7 @@ export function BackboneGlobe3D({
       discMesh.quaternion.setFromUnitVectors(zAxis, hubNormal)
       group.add(discMesh)
 
-      // Expanding animated sonar/radar ring on active endpoints OR unlock/heatmap lenses
-      const isActiveHub = r.from?.code === hub.code || r.to?.code === hub.code
-      if (online && (isActiveHub || activeLens !== 'routing')) {
+      if (online) {
         const rGeo = new THREE.RingGeometry(auraRadius * 0.72, auraRadius * 0.88, 36)
         const rMat = new THREE.MeshBasicMaterial({
           color: auraHex,
@@ -1682,11 +1595,11 @@ export function BackboneGlobe3D({
           mesh: rMesh,
           baseScale: 1,
           phase: (hub.coords[0] * 0.017 + 10) % 1,
-          speed: activeLens === 'heatmap' ? 0.55 + Math.min(0.45, hubMbps / 900) : 0.36,
+          speed: 0.55 + Math.min(0.45, hubMbps / 900),
         })
       }
 
-      // B) 3D Holographic City Bandwidth Spires (1 ultra-slender column per real server!)
+      // B) 3D City Bandwidth Spires (heatmap lens only)
       const realList = hub.stations.filter((s) => !s.virtual)
       const spireList = realList.length > 0 ? realList : hub.stations
       const cosLat = Math.max(0.35, Math.cos((lat * Math.PI) / 180))
@@ -1699,7 +1612,7 @@ export function BackboneGlobe3D({
         const baseH = stOnline
           ? Math.min(13.5, 2.2 + Math.pow(stMbps, 0.58) * 0.42 + cpuFactor * 2.4)
           : 1.4
-        const spireH = baseH * (activeLens === 'heatmap' ? 1.42 : activeLens === 'visitor' ? (isVisitorHopHub ? 1.0 : 0.45) : 1.0)
+        const spireH = baseH * 1.42
 
         let sLon = lon
         let sLat = lat
@@ -1715,17 +1628,13 @@ export function BackboneGlobe3D({
           }
         }
 
-        const stProf = resolveStationCarrier(st)
-        let spireColor = 0x38bdf8
-        if (!stOnline) {
-          spireColor = 0xf43f5e
-        } else if (activeLens === 'visitor') {
-          spireColor = isVisitorHopHub ? 0x34d399 : 0x475569
-        } else if (activeLens === 'heatmap') {
-          spireColor = stMbps > 160 ? 0xfb7185 : stMbps > 75 ? 0xf59e0b : 0x38bdf8
-        } else {
-          spireColor = stProf.kind === 'iepl' ? 0x34d399 : stProf.kind === 'tri-premium' ? 0xf0cc82 : 0x38bdf8
-        }
+        const spireColor = !stOnline
+          ? 0xf43f5e
+          : stMbps > 160
+            ? 0xfb7185
+            : stMbps > 75
+              ? 0xf59e0b
+              : 0x38bdf8
 
         const basePos = latLonToVec3(sLon, sLat, GLOBE_RADIUS + 0.25)
         const norm = basePos.clone().normalize()
@@ -1736,7 +1645,7 @@ export function BackboneGlobe3D({
         const cylMat = new THREE.MeshBasicMaterial({
           color: spireColor,
           transparent: true,
-          opacity: stOnline ? (activeLens === 'heatmap' ? 0.78 : 0.62) : 0.55,
+          opacity: stOnline ? 0.78 : 0.55,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
         })
@@ -1761,6 +1670,7 @@ export function BackboneGlobe3D({
     }
 
     pulseRingsRef.current = pulseRings
+    clsMarkersRef.current = clsMarkers
     shaderMatsRef.current = shaderMats
     raycastLinesRef.current = rayLines
   }
@@ -1915,10 +1825,6 @@ export function BackboneGlobe3D({
     tileMgrRef.current = tileMgr
     scene.add(tileMgr.group)
 
-    // 2b. Precision Orbital HUD Gimbal Rings (SpaceX / Astronomical Telemetry Depth)
-    const orbitalGimbal = buildOrbitalGimbalGroup()
-    scene.add(orbitalGimbal)
-
     // 3a. Delicate Inner Atmospheric Rim (FrontSide Fresnel twilight glaze)
     const innerRimGeo = new THREE.SphereGeometry(GLOBE_RADIUS * 1.005, 72, 72)
     const innerRimMat = new THREE.ShaderMaterial({
@@ -1982,22 +1888,7 @@ export function BackboneGlobe3D({
     })
     scene.add(new THREE.Mesh(atmoGeo, atmoMat))
 
-    // 4. Whisper-Faint Global Subsea Atlas (ocean bathymetric context without visual noise)
-    const ambientGroup = new THREE.Group()
-    for (const cable of SAMPLED_AMBIENT) {
-      const pts = build3DCurvePoints(cable.samples, 0.22)
-      const geo = new THREE.BufferGeometry().setFromPoints(pts)
-      const mat = new THREE.LineBasicMaterial({
-        color: cable.region === 'asia' ? 0x2dd4bf : 0x38bdf8,
-        transparent: true,
-        opacity: cable.region === 'transpac' || cable.region === 'asia' ? 0.11 : 0.065,
-        depthWrite: false,
-      })
-      ambientGroup.add(new THREE.Line(geo, mat))
-    }
-    scene.add(ambientGroup)
-
-    // 5. Dynamic GLSL Flowing Arcs & Traffic Fountain Group
+    // 4. Dynamic TeleGeography Subsea Cables & Telemetry Group
     const dynamicGroup = new THREE.Group()
     dynamicGroupRef.current = dynamicGroup
     scene.add(dynamicGroup)
@@ -2218,10 +2109,15 @@ export function BackboneGlobe3D({
       tileMgr.update(camera, c.zoom, now)
       atmoMat.uniforms.uFade.value = THREE.MathUtils.clamp((dist - 116) / 24, 0, 1)
 
-      // Advance GLSL flowing light-beam shader time + GPU Bandwidth Particle Starstream + Sonar Rings at 60fps
+      // Advance GLSL flowing light-beam shader time + zoom-consistent GIS cable widths + CLS dots at 60fps
       const sec = now * 0.001
       for (const mat of shaderMatsRef.current) {
         mat.uniforms.uTime.value = sec
+        if (mat.uniforms.uZoom) mat.uniforms.uZoom.value = c.zoom
+      }
+      if (clsMarkersRef.current.length > 0) {
+        const clsScale = 1 / Math.pow(Math.max(1, c.zoom), 0.65)
+        for (const m of clsMarkersRef.current) m.scale.setScalar(clsScale)
       }
 
       if (earthMatRef.current) {
@@ -2259,7 +2155,6 @@ export function BackboneGlobe3D({
         m.opacity = (1 - p) * 0.52
       }
 
-      orbitalGimbal.rotation.y = sec * 0.015
       stars.rotation.y = now * 0.000012
       renderer.render(scene, camera)
 
@@ -2301,13 +2196,45 @@ export function BackboneGlobe3D({
         (hovFid ? curves.find((fc) => fc.allFiberIds.has(hovFid)) : null) ||
         activeSortedNow[0] ||
         null
+      const pickOpenOceanAnchor = (pts: THREE.Vector3[]): THREE.Vector3 => {
+        if (pts.length < 4) return pts[Math.floor(pts.length / 2)] ?? new THREE.Vector3()
+        const iStart = Math.floor(pts.length * 0.28)
+        const iEnd = Math.max(iStart, Math.floor(pts.length * 0.74))
+        let bestPt = pts[Math.floor((iStart + iEnd) / 2)]
+        let bestScore = -1e9
+        const projTmp = new THREE.Vector3()
+        for (let i = iStart; i <= iEnd; i++) {
+          const dot = pts[i].clone().normalize().dot(camDir)
+          if (dot <= 0.1) continue
+          projTmp.copy(pts[i]).project(camera)
+          const px = (projTmp.x * 0.5 + 0.5) * cw
+          const py = (-projTmp.y * 0.5 + 0.5) * ch
+          if (px < 150 || px > cw - 150 || py < 70 || py > ch - 84) continue
+          // Strongly penalize proximity to any visible city marker/label so the cable badge ALWAYS floats in open ocean
+          let penalty = 0
+          for (const obs of cityObstacles) {
+            const dx = Math.abs(px - obs.x)
+            const dy = Math.abs(py - 22 - obs.y)
+            if (dx < 165 && dy < 44) penalty += 2.5
+            else if (dx < 210 && dy < 64) penalty += 0.6
+          }
+          const score = dot - penalty
+          if (score > bestScore) {
+            bestScore = score
+            bestPt = pts[i]
+          }
+        }
+        return bestPt
+      }
+
       if (apexElRef.current && focusCurveNow) {
-        const facing = focusCurveNow.apex3d.clone().normalize().dot(camDir) > 0.1
-        tmpVec.copy(focusCurveNow.apex3d).project(camera)
+        const anchorPt = pickOpenOceanAnchor(focusCurveNow.realSurface3d)
+        const facing = anchorPt.clone().normalize().dot(camDir) > 0.1
+        tmpVec.copy(anchorPt).project(camera)
         const ax = (tmpVec.x * 0.5 + 0.5) * cw
         const ay = (-tmpVec.y * 0.5 + 0.5) * ch
-        const vis = facing && tmpVec.z < 1 && ax > 80 && ax < cw - 80 && ay > 64 && ay < ch - 80
-        apexElRef.current.style.transform = `translate3d(${ax.toFixed(1)}px, ${(ay - 18).toFixed(1)}px, 0) translate(-50%, -50%)`
+        const vis = facing && tmpVec.z < 1 && ax > 140 && ax < cw - 140 && ay > 64 && ay < ch - 80
+        apexElRef.current.style.transform = `translate3d(${ax.toFixed(1)}px, ${(ay - 22).toFixed(1)}px, 0) translate(-50%, -50%)`
         apexElRef.current.style.opacity = vis ? '1' : '0'
       }
 
@@ -2496,18 +2423,20 @@ export function BackboneGlobe3D({
           activeSorted[0] ||
           null
         if (focusCurve) {
-          const facing = focusCurve.apex3d.clone().normalize().dot(camDir) > 0.1
-          tmpVec.copy(focusCurve.apex3d).project(camera)
+          const anchorPt = pickOpenOceanAnchor(focusCurve.realSurface3d)
+          const facing = anchorPt.clone().normalize().dot(camDir) > 0.1
+          tmpVec.copy(anchorPt).project(camera)
           const ax = (tmpVec.x * 0.5 + 0.5) * cw
           const ay = (-tmpVec.y * 0.5 + 0.5) * ch
-          if (facing && tmpVec.z < 1 && ax > 80 && ax < cw - 80 && ay > 64 && ay < ch - 80) {
+          if (facing && tmpVec.z < 1 && ax > 140 && ax < cw - 140 && ay > 64 && ay < ch - 80) {
             setApexTag({
               x: ax,
-              y: ay - 18,
+              y: ay - 22,
               visible: true,
               profile: focusCurve.profile,
               latencyMs: focusCurve.fiber.latencyMs,
               isFault: focusCurve.allOffline || [...focusCurve.allFiberIds].every((id) => r.faultFiberIds.has(id)),
+              cableLabel: focusCurve.realCableLabel,
             })
           } else {
             setApexTag(null)
@@ -3068,9 +2997,15 @@ export function BackboneGlobe3D({
         {lens === 'routing' && apexTag && apexTag.visible && (
           <div
             ref={apexElRef}
-            className={`bb-3d-apex-pill ${apexTag.isFault ? 'is-down' : apexTag.profile.kind === 'tri-premium' ? 'is-tri' : ''}`}
+            className={`bb-3d-apex-pill ${apexTag.cableLabel ? 'is-real' : ''} ${apexTag.isFault ? 'is-down' : apexTag.profile.kind === 'tri-premium' ? 'is-tri' : ''}`}
             style={{ transform: `translate3d(${apexTag.x.toFixed(1)}px, ${apexTag.y.toFixed(1)}px, 0) translate(-50%, -50%)` }}
           >
+            {apexTag.cableLabel && (
+              <>
+                <strong className="bb-apex-cable">{apexTag.cableLabel}</strong>
+                <span className="bb-apex-sep">·</span>
+              </>
+            )}
             {apexTag.isFault ? (
               <strong>× FAULT</strong>
             ) : apexTag.profile.carriers.length >= 2 ? (
