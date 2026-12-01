@@ -589,7 +589,7 @@ export function BackboneFleetOverview({ data, privacyMode, initialTab = 'nodes' 
           <div className="bfo-kpi-label"><CalendarClock size={13} /> {t('kpiExpiry')}</div>
           <div className="bfo-kpi-val bb-mono">
             <strong className={summary.dueSoon.length > 0 ? 'is-warn' : 'is-ok'}>{summary.dueSoon.length}</strong>
-            <span>{lang === 'en' ? '≤14d' : '台 (14天内)'}</span>
+            <span>{lang === 'en' ? ' ≤14d' : ' 台 (14天内)'}</span>
           </div>
           <div className="bfo-kpi-sub bb-mono">
             {summary.dueSoon[0]

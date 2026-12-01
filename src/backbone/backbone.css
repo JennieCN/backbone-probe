@@ -6260,9 +6260,10 @@ html.theme-backbone .mini-detail {
   box-shadow: 0 8px 24px rgba(2, 6, 23, 0.35);
 }
 
-.bfo-node-card.is-down {
+.bfo-node-card.is-down,
+.bfo-node-card.is-offline {
   border-left-color: #f43f5e;
-  opacity: 0.82;
+  opacity: 0.84;
 }
 
 .bfo-nc-head {
@@ -6343,25 +6344,23 @@ html.theme-backbone .mini-detail {
   color: rgba(148, 163, 184, 0.78);
 }
 
-.bfo-meter > div {
+.bfo-meter > i {
+  display: block;
   height: 4px;
   border-radius: 999px;
-  background: rgba(148, 163, 184, 0.14);
+  background: rgba(148, 163, 184, 0.16);
   overflow: hidden;
 }
 
-.bfo-meter > div > i {
+.bfo-meter > i > b {
   display: block;
   height: 100%;
   border-radius: 999px;
-  background: linear-gradient(90deg, #38bdf8, #34d399);
 }
 
-.bfo-meter > div > i.is-warn { background: #f59e0b; }
-.bfo-meter > div > i.is-hot { background: #f43f5e; }
-
-.bfo-meter > b {
-  font-size: 10.5px;
+.bfo-meter > em {
+  font-style: normal;
+  font-size: 11px;
   font-weight: 600;
   color: #e2e8f0;
 }
@@ -7281,7 +7280,7 @@ html.theme-backbone .mini-detail {
 .bb-root.bb-light .bfo-kpi-val,
 .bb-root.bb-light .bfo-panel-title,
 .bb-root.bb-light .bfo-nc-title strong,
-.bb-root.bb-light .bfo-meter > b,
+.bb-root.bb-light .bfo-meter > em,
 .bb-root.bb-light .bfo-bk strong,
 .bb-root.bb-light .bfo-tl-head strong,
 .bb-root.bb-light .bfo-tl-days,
@@ -7290,6 +7289,46 @@ html.theme-backbone .mini-detail {
 .bb-root.bb-light .bfo-rr-name,
 .bb-root.bb-light .bfo-table td {
   color: #0f172a;
+}
+
+.bb-root.bb-light .bfo-nc-net {
+  color: #334155;
+  border-top-color: rgba(15, 23, 42, 0.08);
+}
+
+.bb-root.bb-light .bfo-meter > i {
+  background: rgba(15, 23, 42, 0.09);
+}
+
+.bb-root.bb-light .bfo-health-badge {
+  background: rgba(15, 23, 42, 0.08);
+  color: #334155;
+}
+
+.bb-root.bb-light .bfo-health-badge.is-good,
+.bb-root.bb-light .bfo-health-badge.is-ok {
+  background: rgba(5, 150, 105, 0.14);
+  color: #047857;
+}
+
+.bb-root.bb-light .bfo-health-badge.is-warn {
+  background: rgba(217, 119, 6, 0.14);
+  color: #b45309;
+}
+
+.bb-root.bb-light .bfo-health-badge.is-bad,
+.bb-root.bb-light .bfo-health-badge.is-down {
+  background: rgba(225, 29, 72, 0.12);
+  color: #be123c;
+}
+
+.bb-root.bb-light .bfo-seg-pills button {
+  color: #475569;
+}
+
+.bb-root.bb-light .bfo-seg-pills button.is-active {
+  background: #0284c7;
+  color: #ffffff;
 }
 
 .bb-root.bb-light .bfo-kpi-label,
