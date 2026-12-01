@@ -16,6 +16,7 @@ interface Env {
   PROBE_POLL_INTERVAL_SECONDS?: string
   PROBE_NETWORK_SPEED_UNIT?: string
   PROBE_SHOW_CONNECTION_CHART?: string
+  PROBE_DEFAULT_THEME?: string
   PROBE_BACKGROUND_URL?: string
   PROBE_BACKGROUND_OVERLAY?: string
   PROBE_BACKGROUND_POSITION?: string
@@ -53,8 +54,10 @@ const BACKGROUND_POSITIONS = new Set(['center', 'top', 'bottom', 'left', 'right'
 const DEFAULT_BACKGROUND_THEMES = 'pixel,flat,anime,glass,sweet,meow,lumina,premium,ran,glassmorphism,emerald'
 
 function runtimeThemeConfig(env: Env): Record<string, unknown> {
+  const defaultTheme = env.PROBE_DEFAULT_THEME?.trim()
   return {
     ...runtimeBackgroundConfig(env),
+    ...(defaultTheme && /^[a-z0-9_-]{1,64}$/i.test(defaultTheme) ? { defaultTheme } : {}),
     networkSpeedUnit: parseNetworkSpeedUnit(env.PROBE_NETWORK_SPEED_UNIT),
     showConnectionChart: parseShowConnectionChart(env.PROBE_SHOW_CONNECTION_CHART),
     pingGroups: parsePingGroupConfig({

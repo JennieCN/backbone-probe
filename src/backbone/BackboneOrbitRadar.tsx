@@ -2,7 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { ExternalLink, Radio, ShieldCheck, X } from 'lucide-react'
 import {
+  computeFleetDefaultCenter,
   formatSpeedCompact,
+  greatCircleKm,
   type BackboneGraph,
   type BackboneStation,
 } from './backbone-model'
@@ -162,25 +164,61 @@ export function BackboneOrbitRadar({
 
   const activeFocusId = localHoverId || hoveredStationId || focusedId
 
-  // Build 3-Ring Latency Orbital Topology from real graph.stations & graph.fibers!
-  const { placements, placementMap, bridges, totalDownBps, totalUpBps } = useMemo(() => {
+  // Build 3-Ring Latency Orbital Topology from real graph.stations & graph.fibers (globally adaptive!)
+  const { placements, placementMap, bridges, totalDownBps, totalUpBps, radarLabels } = useMemo(() => {
     const realStations = graph.stations.filter((s) => !s.virtual)
+    const fleetCenter = computeFleetDefaultCenter(graph.hubs)
     const ring1: BackboneStation[] = []
     const ring2: BackboneStation[] = []
     const ring3: BackboneStation[] = []
 
-    const isApacNear = (s: BackboneStation) =>
-      ['HKG', 'TPE', 'TYO', 'SIN', 'SZX', 'CAN', 'SHA', 'OSA', 'ICN'].includes(s.code) ||
-      (s.pingMs !== undefined && s.pingMs > 0 && s.pingMs < 85)
+    const isNearCore = (s: BackboneStation) => {
+      if (s.pingMs !== undefined && s.pingMs > 0) return s.pingMs < (graph.chinaCentric ? 85 : 65)
+      if (graph.chinaCentric) {
+        return ['HKG', 'MFM', 'TPE', 'TYO', 'OSA', 'SIN', 'SZX', 'CAN', 'SHA', 'BJS', 'ICN'].includes(s.code)
+      }
+      return greatCircleKm(s.baseCoords, fleetCenter) < 1800
+    }
+
+    const hasExplicitLanding = realStations.some((s) => s.category === 'residential' || s.category === 'landing')
 
     for (const s of realStations) {
       if (s.category === 'residential' || s.category === 'landing') {
         ring3.push(s)
-      } else if (s.category === 'relay' && !isApacNear(s)) {
-        ring2.push(s)
-      } else {
+      } else if (!hasExplicitLanding && s.pingMs !== undefined && s.pingMs >= 160) {
+        ring3.push(s)
+      } else if (isNearCore(s)) {
         ring1.push(s)
+      } else {
+        ring2.push(s)
       }
+    }
+
+    // Balance fallback: if all servers landed in ring2 (e.g., global fleet with no ping data yet), pull closest half to ring1
+    if (ring1.length === 0 && ring2.length >= 2) {
+      ring2.sort((a, b) => greatCircleKm(a.baseCoords, fleetCenter) - greatCircleKm(b.baseCoords, fleetCenter))
+      const take = Math.max(1, Math.ceil(ring2.length / 2))
+      ring1.push(...ring2.splice(0, take))
+    }
+
+    const summarizeRingRegions = (list: BackboneStation[], fallback: string): string => {
+      const cities = [...new Set(list.map((s) => s.cityZh || s.city).filter(Boolean))]
+      if (!cities.length) return fallback
+      return cities.slice(0, 3).join(' / ') + (cities.length > 3 ? ' 等' : '')
+    }
+    const hasResidential = ring3.some((s) => s.category === 'residential')
+    const computedLabels = {
+      title: graph.chinaCentric ? '全球延迟星环雷达' : '全球节点延迟星环雷达',
+      core: graph.chinaCentric ? '接入核心' : '全球骨干核心',
+      r1Legend: `内轨 · 近端低延迟（${summarizeRingRegions(ring1, '低延迟核心')}）`,
+      r2Legend: `中轨 · 跨洲骨干（${summarizeRingRegions(ring2, '跨洲中转')}）`,
+      r3Legend: hasResidential ? '外轨 · 原生家宽 / 落地星群' : `外轨 · 远端 / 边缘节点（${summarizeRingRegions(ring3, '远端节点')}）`,
+      r1Orbit: `内轨 · ${summarizeRingRegions(ring1, '近端核心')}`,
+      r2Orbit: `中轨 · ${summarizeRingRegions(ring2, '跨洲骨干')}`,
+      r3Orbit: hasResidential ? '外轨 · 原生家宽 / 落地星群' : '外轨 · 远端 / 边缘星群',
+      r1Badge: '内轨核心',
+      r2Badge: '中轨骨干',
+      r3Badge: hasResidential ? '外轨落地' : '外轨边缘',
     }
 
     // Sort rings cleanly by region/city so same-region nodes cluster harmoniously
@@ -339,7 +377,14 @@ export function BackboneOrbitRadar({
 
     const totalDown = realStations.reduce((acc, s) => acc + s.downloadSpeed, 0)
     const totalUp = realStations.reduce((acc, s) => acc + s.uploadSpeed, 0)
-    return { placements: out, placementMap: pMap, bridges: bridgeList, totalDownBps: totalDown, totalUpBps: totalUp }
+    return {
+      placements: out,
+      placementMap: pMap,
+      bridges: bridgeList,
+      totalDownBps: totalDown,
+      totalUpBps: totalUp,
+      radarLabels: computedLabels,
+    }
   }, [graph, cutIds])
 
   // Compute highlighted connected chain for currently hovered/focused server
@@ -999,27 +1044,27 @@ export function BackboneOrbitRadar({
     <div ref={containerRef} className="bb-canvas-wrap bb-webgl-wrap bb-radar-wrap">
       {/* Top-Left Radar Orbital Legend */}
       <div className="bb-radar-legend bb-mono">
-        <span className="rl-title"><Radio size={12} /> 中国三网延迟星环雷达</span>
-        <span className="rl-item"><i style={{ background: '#34d399' }} />内轨 · 亚太专线 &lt;65ms</span>
-        <span className="rl-item"><i style={{ background: '#38bdf8' }} />中轨 · 跨太三网优化</span>
-        <span className="rl-item"><i style={{ background: '#a78bfa' }} />外轨 · 原生家宽/落地（经中转桥接）</span>
+        <span className="rl-title"><Radio size={12} /> {radarLabels.title}</span>
+        <span className="rl-item"><i style={{ background: '#34d399' }} />{radarLabels.r1Legend}</span>
+        <span className="rl-item"><i style={{ background: '#38bdf8' }} />{radarLabels.r2Legend}</span>
+        <span className="rl-item"><i style={{ background: '#a78bfa' }} />{radarLabels.r3Legend}</span>
       </div>
 
       {/* Synchronized 0-Lag Floating Labels */}
       <div className="bb-3d-badges" aria-label="3D 延迟星环节点">
         <div ref={coreLabelRef} className="bb-radar-core-pill bb-mono">
-          <strong>中国三网核心</strong>
+          <strong>{radarLabels.core}</strong>
           <span>↓ {formatSpeedCompact(totalDownBps)} · ↑ {formatSpeedCompact(totalUpBps)}</span>
         </div>
 
         <div ref={(el) => { ringLabelRefs.current[0] = el }} className="bb-radar-ring-tag is-r1 bb-mono">
-          内轨 · 亚太 &lt;65ms
+          {radarLabels.r1Orbit}
         </div>
         <div ref={(el) => { ringLabelRefs.current[1] = el }} className="bb-radar-ring-tag is-r2 bb-mono">
-          中轨 · 美西三网优化 130–160ms
+          {radarLabels.r2Orbit}
         </div>
         <div ref={(el) => { ringLabelRefs.current[2] = el }} className="bb-radar-ring-tag is-r3 bb-mono">
-          外轨 · 原生家宽 / 落地星群（不过墙）
+          {radarLabels.r3Orbit}
         </div>
 
         {placements.map((node, idx) => {
@@ -1072,7 +1117,7 @@ export function BackboneOrbitRadar({
               <span>{countryFlag(focusedNode.station.country)}</span>
               <strong>{displayStationName(focusedNode.station, privacyMode, focusedNode.station.serverIndex ?? 0)}</strong>
               <span className={`bb-ri-ring bb-mono is-r${focusedNode.ring}`}>
-                {focusedNode.ring === 1 ? '内轨亚太' : focusedNode.ring === 2 ? '中轨三网中转' : '外轨落地'}
+                {focusedNode.ring === 1 ? radarLabels.r1Badge : focusedNode.ring === 2 ? radarLabels.r2Badge : radarLabels.r3Badge}
               </span>
             </div>
             {focusedId && (

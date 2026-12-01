@@ -5,7 +5,7 @@ import { feature } from 'topojson-client'
 import type { GeometryCollection, Topology } from 'topojson-specification'
 import world50m from 'world-atlas/countries-50m.json'
 import type { ActiveRouteTelemetry, BackboneFiber, BackboneGraph, BackboneHub, BackboneStation } from './backbone-model'
-import { opticalVelocity } from './backbone-model'
+import { computeFleetDefaultCenter, opticalVelocity } from './backbone-model'
 import { GLOBAL_HUB_DOTS, GLOBAL_SUBSEA_ATLAS, sampleSmoothCable } from './subsea-atlas'
 
 export type BackboneProjectionMode = '3d' | '2d'
@@ -72,23 +72,18 @@ interface Shockwave {
   sparks: Array<{ angle: number; speed: number; size: number }>
 }
 
-const DEFAULT_ROTATION_3D: [number, number] = [-164, -24]
 const DEFAULT_PAN_2D: [number, number] = [0, 0]
 const UNPACK_ZOOM_THRESHOLD = 2.25
 
 /** Deterministic non-overlapping label offset vectors [dx, dy] per regional hub. */
 const HUB_LABEL_OFFSETS: Record<string, [number, number]> = {
-  SZX: [-14, -28],
-  HKG: [-16, 26],
-  TPE: [20, 24],
-  TYO: [18, -26],
-  SIN: [-12, 24],
-  SEA: [-18, -26],
-  SJC: [-20, -10],
-  LAX: [20, 24],
-  DAL: [18, 18],
-  EWR: [16, -24],
-  NYC: [16, -22],
+  SZX: [-14, -28], HKG: [-16, 26], TPE: [20, 24], TYO: [18, -26], OSA: [-18, 22], SIN: [-12, 24],
+  ICN: [16, -24], SYD: [16, -20], MEL: [-16, 22], BOM: [-16, 22], DXB: [16, -20],
+  SEA: [-18, -26], YVR: [-16, -28], SJC: [-20, -10], LAX: [20, 24], DAL: [18, 18],
+  ORD: [14, -22], EWR: [16, -24], NYC: [18, -16], MIA: [16, 20], GRU: [16, 20], SCL: [-16, 20],
+  LON: [-22, -24], DUB: [-24, -14], AMS: [16, -28], RBX: [-18, 16], PAR: [-20, 24],
+  FRA: [20, -18], ZRH: [18, 18], MIL: [18, 24], MAD: [-18, 20], LIS: [-22, 16],
+  STO: [16, -24], HEL: [20, -18], WAW: [20, -14], VIE: [18, 14], IST: [18, 18],
 }
 
 // Deterministic deep-space starfield (130 subtle stars around the 3D globe)
@@ -316,8 +311,16 @@ export function BackboneMap({
     | null
   >(null)
 
+  const fleetCenter = useMemo(() => computeFleetDefaultCenter(graph.hubs), [graph.hubs])
+  const defaultRot3d = useMemo<[number, number]>(
+    () => [-fleetCenter[0], Math.max(-56, Math.min(56, -fleetCenter[1]))],
+    [fleetCenter],
+  )
+  // Pacific-centered meridian (-165) for APAC/Trans-Pacific fleets; Atlantic/Eurasia-centered (-10) for Europe/Americas/EMEA fleets
+  const mapRotateLon = Math.abs(fleetCenter[0]) > 105 ? -165 : -10
+
   const camRef = useRef({
-    rotation: [...DEFAULT_ROTATION_3D] as [number, number],
+    rotation: [...defaultRot3d] as [number, number],
     targetRotation: null as [number, number] | null,
     velRot: [0, 0] as [number, number],
     pan: [...DEFAULT_PAN_2D] as [number, number],
@@ -358,11 +361,11 @@ export function BackboneMap({
 
   // Smooth camera fly-to on reset or mode switch
   useEffect(() => {
-    camRef.current.targetRotation = [...DEFAULT_ROTATION_3D]
+    camRef.current.targetRotation = [...defaultRot3d]
     camRef.current.targetPan = [...DEFAULT_PAN_2D]
     camRef.current.velRot = [0, 0]
     camRef.current.velPan = [0, 0]
-  }, [resetSignal, mode])
+  }, [resetSignal, mode, defaultRot3d])
 
   // Smooth camera fly-to a specific geo hub or corridor
   useEffect(() => {
@@ -382,7 +385,7 @@ export function BackboneMap({
       const cx = sz.width * 0.515
       const cy = sz.height * 0.485
       const probeProj = geoNaturalEarth1()
-        .rotate([-165, 0])
+        .rotate([latestRef.current.mapRotateLon, 0])
         .scale(baseScale * targetZ)
         .translate([cx, cy])
       const pt = probeProj(focusTarget.coords)
@@ -551,6 +554,7 @@ export function BackboneMap({
     selectedHubCode,
     size,
     sampledFibers,
+    mapRotateLon,
   })
   latestRef.current = {
     graph,
@@ -565,6 +569,7 @@ export function BackboneMap({
     selectedHubCode,
     size,
     sampledFibers,
+    mapRotateLon,
   }
 
   // Track viewport resize
@@ -694,7 +699,7 @@ export function BackboneMap({
       } else {
         const baseScale = Math.min(sz.width / 4.7, sz.height / 2.45)
         projection = geoNaturalEarth1()
-          .rotate([-165, 0])
+          .rotate([latestRef.current.mapRotateLon, 0])
           .scale(baseScale * cam.zoom)
           .translate([cx + cam.pan[0], cy + cam.pan[1]])
       }

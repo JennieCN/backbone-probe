@@ -1,6 +1,6 @@
 import type { ForwardChainData } from '../types.ts'
 import type { BackboneGraph, BackboneStation } from './backbone-model.ts'
-import { resolveStationCarrier } from './carrier-tier.ts'
+import { countryFlag, resolveStationCarrier } from './carrier-tier.ts'
 
 export interface LiveVisitorTelemetry {
   ip: string
@@ -120,20 +120,62 @@ export const CF_COLO_ATLAS: Record<string, { name: string; coords: [number, numb
   YVR: { name: '温哥华', coords: [-123.18, 49.19] },
   YYZ: { name: '多伦多', coords: [-79.63, 43.68] },
   LHR: { name: '伦敦希思罗', coords: [-0.45, 51.47] },
+  MAN: { name: '曼彻斯特', coords: [-2.27, 53.35] },
+  DUB: { name: '都柏林', coords: [-6.27, 53.42] },
   FRA: { name: '法兰克福', coords: [8.57, 50.03] },
+  DUS: { name: '杜塞尔多夫', coords: [6.77, 51.29] },
+  MUC: { name: '慕尼黑', coords: [11.79, 48.35] },
+  BER: { name: '柏林', coords: [13.50, 52.37] },
   AMS: { name: '阿姆斯特丹', coords: [4.76, 52.31] },
+  BRU: { name: '布鲁塞尔', coords: [4.48, 50.90] },
+  LUX: { name: '卢森堡', coords: [6.21, 49.62] },
   CDG: { name: '巴黎', coords: [2.55, 49.01] },
+  MRS: { name: '马赛', coords: [5.22, 43.44] },
   ZRH: { name: '苏黎世', coords: [8.55, 47.46] },
   MAD: { name: '马德里', coords: [-3.57, 40.47] },
+  BCN: { name: '巴塞罗那', coords: [2.08, 41.30] },
+  LIS: { name: '里斯本', coords: [-9.14, 38.77] },
   MXP: { name: '米兰', coords: [8.72, 45.63] },
+  FCO: { name: '罗马', coords: [12.25, 41.80] },
+  VIE: { name: '维也纳', coords: [16.57, 48.11] },
+  PRG: { name: '布拉格', coords: [14.26, 50.10] },
+  CPH: { name: '哥本哈根', coords: [12.66, 55.62] },
+  OSL: { name: '奥斯陆', coords: [11.10, 60.19] },
   ARN: { name: '斯德哥尔摩', coords: [17.92, 59.65] },
+  HEL: { name: '赫尔辛基', coords: [24.96, 60.32] },
   WAW: { name: '华沙', coords: [20.97, 52.17] },
+  BUD: { name: '布达佩斯', coords: [19.26, 47.44] },
+  OTP: { name: '布加勒斯特', coords: [26.09, 44.57] },
+  SOF: { name: '索非亚', coords: [23.41, 42.70] },
+  ATH: { name: '雅典', coords: [23.94, 37.94] },
+  IST: { name: '伊斯坦布尔', coords: [28.75, 41.28] },
+  YUL: { name: '蒙特利尔', coords: [-73.74, 45.47] },
+  MEX: { name: '墨西哥城', coords: [-99.07, 19.44] },
+  GRU: { name: '圣保罗', coords: [-46.47, -23.43] },
+  GIG: { name: '里约热内卢', coords: [-43.25, -22.81] },
+  FOR: { name: '福塔莱萨', coords: [-38.53, -3.78] },
+  SCL: { name: '圣地亚哥', coords: [-70.79, -33.39] },
+  EZE: { name: '布宜诺斯艾利斯', coords: [-58.54, -34.82] },
+  BOG: { name: '波哥大', coords: [-74.15, 4.70] },
+  LIM: { name: '利马', coords: [-77.11, -12.02] },
   SYD: { name: '悉尼', coords: [151.18, -33.95] },
   MEL: { name: '墨尔本', coords: [144.84, -37.67] },
+  BNE: { name: '布里斯班', coords: [153.12, -27.38] },
+  PER: { name: '珀斯', coords: [115.97, -31.94] },
   AKL: { name: '奥克兰', coords: [174.79, -37.01] },
   BOM: { name: '孟买', coords: [72.87, 19.09] },
   DEL: { name: '新德里', coords: [77.10, 28.56] },
+  BLR: { name: '班加罗尔', coords: [77.71, 13.20] },
+  MAA: { name: '钦奈', coords: [80.18, 12.99] },
   DXB: { name: '迪拜', coords: [55.36, 25.25] },
+  BAH: { name: '巴林', coords: [50.63, 26.27] },
+  RUH: { name: '利雅得', coords: [46.70, 24.96] },
+  TLV: { name: '特拉维夫', coords: [34.89, 32.01] },
+  CAI: { name: '开罗', coords: [31.41, 30.12] },
+  JNB: { name: '约翰内斯堡', coords: [28.25, -26.14] },
+  CPT: { name: '开普敦', coords: [18.60, -33.97] },
+  LOS: { name: '拉各斯', coords: [3.32, 6.58] },
+  NBO: { name: '内罗毕', coords: [36.93, -1.32] },
   // China Mainland JD/CF edge colos
   PVG: { name: '上海浦东', coords: [121.80, 31.14] },
   SHA: { name: '上海虹桥', coords: [121.34, 31.20] },
@@ -376,16 +418,8 @@ const ASN_PROVIDER_HINTS: Record<number, string[]> = {
 }
 
 function stationCountryCode(station: BackboneStation): string {
-  const c = (station.server?.region_country || '').trim().toUpperCase()
-  if (c) return c
-  const code = station.code.toUpperCase()
-  if (code === 'HKG') return 'HK'
-  if (code === 'TPE') return 'TW'
-  if (code === 'TYO' || code === 'NRT' || code === 'KIX') return 'JP'
-  if (code === 'SIN') return 'SG'
-  if (code === 'LAX' || code === 'SEA' || code === 'DAL' || code === 'DFW' || code === 'SJC' || code === 'EWR') return 'US'
-  if (code === 'SZX' || code === 'SHA' || code === 'BJS') return 'CN'
-  return ''
+  const c = (station.server?.region_country || station.country || '').trim().toUpperCase()
+  return /^[A-Z]{2}$/.test(c) && c !== 'XX' ? c : ''
 }
 
 function scoreStationMatch(visitor: LiveVisitorTelemetry, station: BackboneStation): { score: number; reason: string } {
@@ -425,31 +459,18 @@ function scoreStationMatch(visitor: LiveVisitorTelemetry, station: BackboneStati
     }
   }
 
-  // 3. City proximity boost (only matters when ASN/ISP already matched!)
+  // 3. Generic global city proximity boost (only matters when ASN/ISP already matched!)
   if (score > 0) {
-    if ((vCity.includes('new taipei') || vCity.includes('banqiao')) && (hay.includes('banqiao') || hay.includes('new taipei'))) {
+    const cityCandidates = [station.server?.region_city, station.city, station.cityZh]
+      .filter((c): c is string => Boolean(c && c.trim().length >= 3))
+      .map((c) => c.trim())
+    const matchedCity = cityCandidates.find((c) => vCity.includes(c.toLowerCase()))
+    if (matchedCity) {
+      score += 18
+      reasons.push(matchedCity)
+    } else if ((vCity.includes('new taipei') || vCity.includes('banqiao')) && (hay.includes('banqiao') || hay.includes('new taipei'))) {
       score += 18
       reasons.push('新北')
-    } else if (vCity.includes('irvine') && hay.includes('irvine')) {
-      score += 18
-      reasons.push('Irvine')
-    } else if (vCity.includes('long beach') && hay.includes('long beach')) {
-      score += 18
-      reasons.push('Long Beach')
-    } else if (vCity.includes('woodinville') || vCity.includes('seattle')) {
-      if (hay.includes('seattle') || hay.includes('西雅图') || hay.includes('woodinville')) {
-        score += 18
-        reasons.push('西雅图')
-      }
-    } else if (vCity.includes('dallas') && (hay.includes('dallas') || hay.includes('达拉斯'))) {
-      score += 18
-      reasons.push('达拉斯')
-    } else if (vCity.includes('taipei') && (hay.includes('台北') || hay.includes('taipei'))) {
-      score += 10
-      reasons.push('台北')
-    } else if (vCity.includes('los angeles') && (hay.includes('洛杉矶') || hay.includes('los angeles') || hay.includes('lax'))) {
-      score += 10
-      reasons.push('洛杉矶')
     }
     if (station.online) score += 6
   }
@@ -474,58 +495,42 @@ function buildCarrierHints(carrierKey: 'CT' | 'CU' | 'CM', graph: BackboneGraph)
     return p.shortTag
   }
 
-  const pickBest = (codes: string[], preferIepl = false): BackboneStation | null => {
-    const list = realStations.filter((s) => codes.includes(s.code))
-    if (!list.length) return null
-    return [...list].sort((a, b) => {
-      const aIepl = preferIepl && resolveStationCarrier(a).kind === 'iepl' ? 1 : 0
-      const bIepl = preferIepl && resolveStationCarrier(b).kind === 'iepl' ? 1 : 0
+  // Dynamically pick up to 3 distinct hubs from the actual online fleet (works worldwide, not just HK/JP/LA!)
+  const byHub = new Map<string, BackboneStation[]>()
+  for (const st of realStations) {
+    if (st.country === 'CN') continue
+    const arr = byHub.get(st.code) ?? []
+    arr.push(st)
+    byHub.set(st.code, arr)
+  }
+
+  const scored = [...byHub.values()].map((list) => {
+    const best = [...list].sort((a, b) => {
+      const aIepl = resolveStationCarrier(a).kind === 'iepl' ? 1 : 0
+      const bIepl = resolveStationCarrier(b).kind === 'iepl' ? 1 : 0
       if (aIepl !== bIepl) return bIepl - aIepl
       const aTier = resolveStationCarrier(a).kind === 'tri-premium' ? 1 : 0
       const bTier = resolveStationCarrier(b).kind === 'tri-premium' ? 1 : 0
       if (aTier !== bTier) return bTier - aTier
       return (getStationMs(a) ?? 999) - (getStationMs(b) ?? 999)
     })[0]
-  }
+    return { station: best, ms: getStationMs(best), isIepl: resolveStationCarrier(best).kind === 'iepl' }
+  })
 
-  const hints: CarrierFleetHint[] = []
-  const hk = pickBest(['HKG'], true)
-  if (hk) {
-    hints.push({
-      destLabel: '香港方向',
-      flag: '🇭🇰',
-      stationName: hk.name,
-      stationId: hk.id,
-      routeTag: getRouteLabel(hk),
-      estMs: getStationMs(hk),
-      isIepl: resolveStationCarrier(hk).kind === 'iepl',
-    })
-  }
-  const jp = pickBest(['TYO', 'NRT'])
-  if (jp) {
-    hints.push({
-      destLabel: '日本东京',
-      flag: '🇯🇵',
-      stationName: jp.name,
-      stationId: jp.id,
-      routeTag: getRouteLabel(jp),
-      estMs: getStationMs(jp),
-      isIepl: false,
-    })
-  }
-  const us = pickBest(['LAX'])
-  if (us) {
-    hints.push({
-      destLabel: '美西优化',
-      flag: '🇺🇸',
-      stationName: us.name,
-      stationId: us.id,
-      routeTag: getRouteLabel(us),
-      estMs: getStationMs(us),
-      isIepl: false,
-    })
-  }
-  return hints
+  scored.sort((a, b) => {
+    if (a.isIepl !== b.isIepl) return Number(b.isIepl) - Number(a.isIepl)
+    return (a.ms ?? 999) - (b.ms ?? 999)
+  })
+
+  return scored.slice(0, 3).map(({ station, ms, isIepl }) => ({
+    destLabel: station.cityZh || station.city || station.code,
+    flag: countryFlag(station.country),
+    stationName: station.name,
+    stationId: station.id,
+    routeTag: getRouteLabel(station),
+    estMs: ms,
+    isIepl,
+  }))
 }
 
 /**

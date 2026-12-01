@@ -3,10 +3,11 @@ import assert from 'node:assert/strict'
 import {
   buildBackboneGraph,
   computeActiveRoute,
+  computeFleetDefaultCenter,
   opticalVelocity,
   resolveServerGeo,
 } from './backbone-model.ts'
-import { GLOBAL_SUBSEA_ATLAS, sampleSmoothCable } from './subsea-atlas.ts'
+import { GLOBAL_SUBSEA_ATLAS, buildRealisticCorridorWaypoints, sampleSmoothCable } from './subsea-atlas.ts'
 
 const SAMPLE_PAYLOAD = {
   enabled: true,
@@ -173,4 +174,64 @@ test('sampleSmoothCable smoothly interpolates antimeridian-crossing trans-Pacifi
     assert.ok(lon >= -180 && lon <= 180)
     assert.ok(lat >= -85 && lat <= 85)
   }
+})
+
+test('global non-CN fleet (Europe + Americas + MEA + Oceania + LATAM) maps accurately, avoids fake Shenzhen anchor, and centers globe on Europe/Atlantic', () => {
+  const globalPayload = {
+    enabled: true,
+    title: 'Global Fleet',
+    servers: [
+      { name: 'DE-Frankfurt', region_country: 'DE', region_city: 'Frankfurt', online: true },
+      { name: 'FR-Roubaix', region_country: 'FR', region_city: 'Roubaix', online: true },
+      { name: 'GB-London', region_country: 'GB', region_city: 'London', online: true },
+      { name: 'NL-Amsterdam', region_country: 'NL', region_city: 'Amsterdam', online: true },
+      { name: 'FI-Helsinki', region_country: 'FI', region_city: 'Helsinki', online: true },
+      { name: 'US-NewYork', region_country: 'US', region_city: 'New York', online: true },
+      { name: 'AE-Dubai', region_country: 'AE', region_city: 'Dubai', online: true },
+      { name: 'BR-SaoPaulo', region_country: 'BR', region_city: 'Sao Paulo', online: true },
+      { name: 'AU-Sydney', region_country: 'AU', region_city: 'Sydney', online: true },
+      { name: 'ZA-Johannesburg', region_country: 'ZA', region_city: 'Johannesburg', online: true },
+      { name: 'IS-Reykjavik', region_country: 'IS', online: true },
+    ],
+  }
+  const graph = buildBackboneGraph(globalPayload)
+  assert.equal(graph.chinaCentric, false)
+  assert.equal(graph.stations.some((s) => s.id === 'anchor:cn-szx'), false)
+
+  // Verify Roubaix, Helsinki, Dubai, Sao Paulo, Johannesburg, Iceland map to real coordinates (never Hong Kong fallback)
+  assert.equal(graph.hubMap.get('RBX')?.country, 'FR')
+  assert.equal(graph.hubMap.get('HEL')?.country, 'FI')
+  assert.equal(graph.hubMap.get('DXB')?.country, 'AE')
+  assert.equal(graph.hubMap.get('GRU')?.country, 'BR')
+  assert.equal(graph.hubMap.get('JNB')?.country, 'ZA')
+  assert.equal(graph.hubMap.get('KEF')?.country, 'IS')
+
+  // Zero-island guarantee: Iceland (not in static meshPairs) is automatically connected to its nearest real hubs
+  const kefStation = graph.stations.find((s) => s.code === 'KEF')
+  assert.ok(kefStation)
+  assert.ok(graph.fibers.some((f) => f.fromId === kefStation.id || f.toId === kefStation.id))
+
+  // Trans-Atlantic corridor uses ocean waypoints and accurate label (never "Trans-Pacific")
+  const atlFiber = graph.fibers.find((f) => /Trans-Atlantic/i.test(f.label))
+  assert.ok(atlFiber)
+  assert.ok(atlFiber.waypoints.length >= 4)
+  assert.equal(graph.fibers.some((f) => f.fromId === graph.hubMap.get('NYC')?.stations[0].id && /Trans-Pacific/i.test(f.label)), false)
+
+  // Pure Europe + US-East fleet centers camera over Europe / North Atlantic, NOT the Pacific Ocean!
+  const euUsGraph = buildBackboneGraph({
+    enabled: true,
+    servers: [
+      { name: 'DE-FRA', region_country: 'DE', region_city: 'Frankfurt', online: true },
+      { name: 'GB-LON', region_country: 'GB', region_city: 'London', online: true },
+      { name: 'NL-AMS', region_country: 'NL', region_city: 'Amsterdam', online: true },
+      { name: 'US-NYC', region_country: 'US', region_city: 'New York', online: true },
+    ],
+  })
+  const [centerLon, centerLat] = computeFleetDefaultCenter(euUsGraph.hubs)
+  assert.ok(centerLon > -55 && centerLon < 35, `expected Europe/Atlantic lon, got ${centerLon}`)
+  assert.ok(centerLat > 35 && centerLat < 60, `expected Northern hemisphere lat, got ${centerLat}`)
+
+  // Europe <-> South America corridor follows South Atlantic EllaLink waypoints
+  const ella = buildRealisticCorridorWaypoints([-0.13, 51.51], [-46.63, -23.55])
+  assert.ok(ella.length >= 4)
 })

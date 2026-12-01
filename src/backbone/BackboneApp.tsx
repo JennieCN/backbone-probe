@@ -38,6 +38,7 @@ import {
   type BackboneHub,
   type BackboneStation,
 } from './backbone-model'
+import { classifyMacroRegion } from './subsea-atlas'
 import { countryFlag, resolveStationCarrier } from './carrier-tier'
 import {
   CalibratedPingSparkline,
@@ -220,6 +221,29 @@ export default function BackboneApp({
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [mode])
+
+  // Dynamically select up to 4 quick-jump hubs prioritizing continental diversity + node count
+  const quickJumpHubs = useMemo(() => {
+    const realHubs = graph.hubs
+      .filter((h) => h.stations.some((s) => !s.virtual))
+      .sort((a, b) => b.realCount - a.realCount || b.onlineCount - a.onlineCount || a.code.localeCompare(b.code))
+    const picked: BackboneHub[] = []
+    const seenRegions = new Set<string>()
+    for (const h of realHubs) {
+      const reg = classifyMacroRegion(h.coords)
+      if (!seenRegions.has(reg)) {
+        seenRegions.add(reg)
+        picked.push(h)
+        if (picked.length >= 4) return picked
+      }
+    }
+    for (const h of realHubs) {
+      if (picked.some((p) => p.code === h.code)) continue
+      picked.push(h)
+      if (picked.length >= 4) break
+    }
+    return picked
+  }, [graph.hubs])
 
   useEffect(() => {
     const validFrom = fromId && graph.stationMap.has(fromId)
@@ -1049,72 +1073,37 @@ export default function BackboneApp({
 
           <div className="bb-feed-right">
             <div className="bb-feed-corridors">
-              {graph.presets[0] && (
-                <button
-                  type="button"
-                  onClick={() => {
+              <button
+                type="button"
+                onClick={() => {
+                  if (graph.presets[0]) {
                     setFromId(graph.presets[0].fromId)
                     setToId(graph.presets[0].toId)
-                    setZoom(1.18)
-                    setResetSignal((n) => n + 1)
-                    setSelectedHubCode(null)
-                    setAutoOrbit(false)
-                  }}
-                >
-                  ⚡ 跨太主干
-                </button>
-              )}
-              {graph.hubMap.has('TPE') && (
+                  }
+                  setZoom(1.18)
+                  setResetSignal((n) => n + 1)
+                  setSelectedHubCode(null)
+                  setAutoOrbit(false)
+                }}
+              >
+                🌐 全局视角
+              </button>
+              {quickJumpHubs.map((hub) => (
                 <button
+                  key={hub.code}
                   type="button"
                   onClick={() => {
-                    const twPreset = graph.presets.find((p) => /TCS|Seednet|台北|港专/i.test(p.label))
-                    if (twPreset) {
-                      setFromId(twPreset.fromId)
-                      setToId(twPreset.toId)
-                    }
-                    setZoom(1.85)
-                    setFocusTarget({ coords: [118.5, 23.6], zoom: 1.85, seq: Date.now() })
-                    setSelectedHubCode(null)
-                    setAutoOrbit(false)
-                  }}
-                >
-                  🇹🇼 港台专线
-                </button>
-              )}
-              {graph.hubMap.has('TYO') && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const jpPreset = graph.presets.find((p) => /东京|T1|JP/i.test(p.label))
-                    if (jpPreset) {
-                      setFromId(jpPreset.fromId)
-                      setToId(jpPreset.toId)
-                    }
-                    setZoom(1.8)
-                    setFocusTarget({ coords: [129.0, 29.5], zoom: 1.8, seq: Date.now() })
-                    setSelectedHubCode(null)
-                    setAutoOrbit(false)
-                  }}
-                >
-                  🇯🇵 港日链路
-                </button>
-              )}
-              {graph.hubMap.get('LAX') && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const lax = graph.hubMap.get('LAX')!
-                    setZoom(1.65)
-                    setFocusTarget({ coords: [...lax.coords], zoom: 1.65, seq: Date.now() })
+                    setZoom(1.7)
+                    setFocusTarget({ coords: [...hub.coords], zoom: 1.7, seq: Date.now() })
                     setSelectedStationId(null)
-                    setSelectedHubCode('LAX')
+                    setSelectedHubCode(hub.code)
                     setAutoOrbit(false)
                   }}
                 >
-                  🇺🇸 美西 ({graph.hubMap.get('LAX')!.realCount}台)
+                  {countryFlag(hub.country)} {hub.cityZh || hub.city}
+                  {hub.realCount > 1 ? ` (${hub.realCount})` : ''}
                 </button>
-              )}
+              ))}
             </div>
 
             <button

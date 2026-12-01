@@ -17,6 +17,8 @@ const THEME_OVERRIDE = 'mmwx-probe-theme-override'
 /** 哪吒主题访客的明暗选择：light / dark；不存在表示跟随系统 */
 export const NEZHA_MODE_KEY = 'jiwo-nezha-mode'
 let runtimeBackground: ProbeBackgroundAppearance | undefined
+let runtimeDefaultTheme: string | undefined =
+  (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_DEFAULT_THEME?.trim() || undefined
 let runtimePingGroups = DEFAULT_PING_GROUP_CONFIG
 let runtimeNetworkSpeedUnit = DEFAULT_NETWORK_SPEED_UNIT
 // 配置返回前先不挂载小折线，避免 CF 已关闭时首屏闪现。
@@ -74,8 +76,11 @@ function loadRuntimeThemeConfig(): Promise<void> {
   runtimeThemeConfigPromise = fetch('/api/theme-config', { cache: 'no-store' })
     .then(async (response) => {
       if (!response.ok) return
-      const config = await response.json() as { background?: ProbeBackgroundAppearance; pingGroups?: PingGroupConfig; networkSpeedUnit?: unknown; showConnectionChart?: unknown }
+      const config = await response.json() as { background?: ProbeBackgroundAppearance; defaultTheme?: string; pingGroups?: PingGroupConfig; networkSpeedUnit?: unknown; showConnectionChart?: unknown }
       if (config.background?.url) runtimeBackground = config.background
+      if (typeof config.defaultTheme === 'string' && config.defaultTheme.trim()) {
+        runtimeDefaultTheme = config.defaultTheme.trim()
+      }
       runtimePingGroups = parsePingGroupConfig(config.pingGroups)
       runtimeNetworkSpeedUnit = parseNetworkSpeedUnit(config.networkSpeedUnit)
       runtimeConnectionChartEnabled = parseShowConnectionChart(config.showConnectionChart)
@@ -198,7 +203,7 @@ export function applyAppearance(input?: ProbeAppearance) {
   // 用户手动选择的内置主题优先；否则用主控下发的主题名（未指定时默认使用光缆 Backbone 主题）。
   // 内置主题名大小写不敏感归一化（主控可能下发 Lumina/LUMINA → lumina）；
   // 自定义主题名原样保留挂 theme-{name}（站长 CSS 怎么写就怎么匹配）。
-  const raw = themeOverride || appearance.theme || 'backbone'
+  const raw = themeOverride || runtimeDefaultTheme || appearance.theme || 'backbone'
   // 组合名解析: "lumina-gold" → lumina 主题 + gold 黑金配色（主控下发可直接指定黑金）
   const parsed = parseThemeName(raw)
   const theme = parsed.theme
@@ -374,6 +379,7 @@ export function getThemeOverride(): ThemeName | null {
 export function getActiveTheme(): string {
   const override = getThemeOverride()
   if (override) return parseThemeName(override).theme
+  if (runtimeDefaultTheme) return parseThemeName(runtimeDefaultTheme).theme
   try {
     const cached = JSON.parse(localStorage.getItem(APPEARANCE_CACHE) || 'null') as ProbeAppearance | null
     return parseThemeName(cached?.theme || 'backbone').theme

@@ -7,6 +7,7 @@ import type { GeometryCollection, Topology } from 'topojson-specification'
 import world50m from 'world-atlas/countries-50m.json'
 import type { ForwardChainData } from '../types'
 import {
+  computeFleetDefaultCenter,
   formatSpeedCompact,
   type ActiveRouteTelemetry,
   type BackboneFiber,
@@ -90,22 +91,36 @@ interface ProjectedApexTag {
 }
 
 const GLOBE_RADIUS = 100
-const DEFAULT_CENTER_LON = 168
-const DEFAULT_CENTER_LAT = 30
 
 const HUB_TIMEZONES: Record<string, string> = {
-  SZX: 'Asia/Shanghai',
-  HKG: 'Asia/Hong_Kong',
-  TPE: 'Asia/Taipei',
-  TYO: 'Asia/Tokyo',
-  SIN: 'Asia/Singapore',
-  LAX: 'America/Los_Angeles',
-  SJC: 'America/Los_Angeles',
-  SEA: 'America/Los_Angeles',
-  DAL: 'America/Chicago',
-  EWR: 'America/New_York',
-  LON: 'Europe/London',
-  FRA: 'Europe/Berlin',
+  // Asia-Pacific & Oceania
+  SZX: 'Asia/Shanghai', SHA: 'Asia/Shanghai', BJS: 'Asia/Shanghai', CTU: 'Asia/Shanghai',
+  HKG: 'Asia/Hong_Kong', MFM: 'Asia/Macau', TPE: 'Asia/Taipei',
+  TYO: 'Asia/Tokyo', OSA: 'Asia/Tokyo', ICN: 'Asia/Seoul',
+  SIN: 'Asia/Singapore', KUL: 'Asia/Kuala_Lumpur', BKK: 'Asia/Bangkok',
+  SGN: 'Asia/Ho_Chi_Minh', HAN: 'Asia/Ho_Chi_Minh', MNL: 'Asia/Manila', CGK: 'Asia/Jakarta',
+  BOM: 'Asia/Kolkata', DEL: 'Asia/Kolkata', BLR: 'Asia/Kolkata', MAA: 'Asia/Kolkata',
+  SYD: 'Australia/Sydney', MEL: 'Australia/Melbourne', PER: 'Australia/Perth', AKL: 'Pacific/Auckland',
+  // Americas
+  LAX: 'America/Los_Angeles', SJC: 'America/Los_Angeles', SEA: 'America/Los_Angeles',
+  LAS: 'America/Los_Angeles', YVR: 'America/Vancouver', PHX: 'America/Phoenix',
+  DEN: 'America/Denver', SLC: 'America/Denver', DAL: 'America/Chicago', ORD: 'America/Chicago',
+  MEX: 'America/Mexico_City', BOG: 'America/Bogota', LIM: 'America/Lima',
+  EWR: 'America/New_York', NYC: 'America/New_York', BOS: 'America/New_York',
+  ATL: 'America/New_York', MIA: 'America/New_York', YYZ: 'America/Toronto', YUL: 'America/Toronto',
+  SCL: 'America/Santiago', GRU: 'America/Sao_Paulo', EZE: 'America/Argentina/Buenos_Aires',
+  // Europe
+  LON: 'Europe/London', MAN: 'Europe/London', DUB: 'Europe/Dublin', LIS: 'Europe/Lisbon', KEF: 'Atlantic/Reykjavik',
+  AMS: 'Europe/Amsterdam', PAR: 'Europe/Paris', RBX: 'Europe/Paris', MRS: 'Europe/Paris', SXB: 'Europe/Paris',
+  BRU: 'Europe/Brussels', LUX: 'Europe/Luxembourg', FRA: 'Europe/Berlin', NUE: 'Europe/Berlin', BER: 'Europe/Berlin',
+  ZRH: 'Europe/Zurich', MIL: 'Europe/Rome', MAD: 'Europe/Madrid', VIE: 'Europe/Vienna', PRG: 'Europe/Prague',
+  WAW: 'Europe/Warsaw', BUD: 'Europe/Budapest', CPH: 'Europe/Copenhagen', OSL: 'Europe/Oslo', STO: 'Europe/Stockholm',
+  HEL: 'Europe/Helsinki', TLL: 'Europe/Tallinn', RIX: 'Europe/Riga', VNO: 'Europe/Vilnius',
+  OTP: 'Europe/Bucharest', SOF: 'Europe/Sofia', ATH: 'Europe/Athens', IEV: 'Europe/Kyiv',
+  IST: 'Europe/Istanbul', MOW: 'Europe/Moscow', LED: 'Europe/Moscow', VVO: 'Asia/Vladivostok',
+  // Middle East & Africa
+  DXB: 'Asia/Dubai', BAH: 'Asia/Bahrain', RUH: 'Asia/Riyadh', DOH: 'Asia/Qatar', TLV: 'Asia/Jerusalem',
+  CAI: 'Africa/Cairo', JNB: 'Africa/Johannesburg', CPT: 'Africa/Johannesburg', LOS: 'Africa/Lagos', NBO: 'Africa/Nairobi',
 }
 
 function formatHubLocalTime(code: string): string {
@@ -185,9 +200,18 @@ const NIGHT_METROS: Array<[number, number, number]> = [
   [-96.8, 32.8, 2.0], [-95.4, 29.8, 1.8], [-97.7, 30.3, 1.2], [-112.1, 33.4, 1.4], [-115.1, 36.2, 1.1],
   [-87.6, 41.9, 2.0], [-74.0, 40.7, 2.5], [-71.1, 42.4, 1.6], [-77.0, 38.9, 1.7], [-80.2, 25.8, 1.6],
   [-79.4, 43.7, 1.6], [-99.1, 19.4, 1.8],
-  // Europe & Oceania
-  [-0.1, 51.5, 2.2], [2.35, 48.85, 2.1], [8.68, 50.11, 1.7], [4.9, 52.37, 1.7], [13.4, 52.5, 1.6],
-  [9.2, 45.5, 1.6], [-3.7, 40.4, 1.5], [151.2, -33.9, 1.5], [145.0, -37.8, 1.4], [55.3, 25.2, 1.6],
+  // Europe, Middle East, South Asia, Africa, Latin America & Oceania
+  [-0.1, 51.5, 2.2], [-6.26, 53.35, 1.3], [2.35, 48.85, 2.1], [3.17, 50.69, 1.4], [5.37, 43.3, 1.3],
+  [8.68, 50.11, 1.8], [4.9, 52.37, 1.8], [4.35, 50.85, 1.5], [13.4, 52.5, 1.7], [11.58, 48.14, 1.4],
+  [8.54, 47.37, 1.4], [9.2, 45.5, 1.7], [12.5, 41.9, 1.5], [-3.7, 40.4, 1.6], [2.17, 41.39, 1.4], [-9.14, 38.72, 1.3],
+  [18.07, 59.33, 1.4], [24.94, 60.17, 1.3], [12.57, 55.68, 1.3], [21.01, 52.23, 1.6], [16.37, 48.21, 1.4],
+  [14.44, 50.08, 1.3], [26.1, 44.43, 1.3], [23.73, 37.98, 1.3], [28.98, 41.01, 1.9], [37.62, 55.76, 2.1],
+  [31.24, 30.04, 1.9], [34.78, 32.09, 1.4], [46.68, 24.71, 1.6], [55.3, 25.2, 1.8],
+  [72.88, 19.08, 2.2], [77.21, 28.61, 2.3], [77.59, 12.97, 1.8], [80.27, 13.08, 1.5], [88.36, 22.57, 1.7],
+  [101.69, 3.14, 1.6], [106.85, -6.21, 1.9],
+  [151.2, -33.9, 1.6], [145.0, -37.8, 1.5], [153.0, -27.5, 1.2], [115.86, -31.95, 1.1], [174.76, -36.85, 1.2],
+  [-46.63, -23.55, 2.2], [-43.17, -22.91, 1.6], [-58.38, -34.6, 1.9], [-70.67, -33.45, 1.5], [-74.07, 4.71, 1.4], [-77.04, -12.05, 1.4],
+  [28.05, -26.2, 1.6], [18.42, -33.92, 1.3], [3.38, 6.52, 1.6], [36.82, -1.29, 1.3], [-7.59, 33.57, 1.3],
 ]
 
 /**
@@ -799,9 +823,12 @@ export function BackboneGlobe3D({
   } | null>(null)
   const pulseRingsRef = useRef<Array<{ mesh: THREE.Mesh; baseScale: number; phase: number; speed: number }>>([])
 
+  const fleetDefaultCenter = useMemo(() => computeFleetDefaultCenter(graph.hubs), [graph.hubs])
+  const hasCenteredFleetRef = useRef(graph.realStationCount > 0)
+
   const camStateRef = useRef({
-    lon: focusTarget ? focusTarget.coords[0] : DEFAULT_CENTER_LON,
-    lat: focusTarget ? Math.max(-62, Math.min(62, focusTarget.coords[1])) : DEFAULT_CENTER_LAT,
+    lon: focusTarget ? focusTarget.coords[0] : fleetDefaultCenter[0],
+    lat: focusTarget ? Math.max(-62, Math.min(62, focusTarget.coords[1])) : fleetDefaultCenter[1],
     targetLon: null as number | null,
     targetLat: null as number | null,
     velLon: 0,
@@ -850,8 +877,16 @@ export function BackboneGlobe3D({
   }, [horizonTilt])
 
   useEffect(() => {
-    camStateRef.current.targetLon = DEFAULT_CENTER_LON
-    camStateRef.current.targetLat = DEFAULT_CENTER_LAT
+    if (!hasCenteredFleetRef.current && graph.realStationCount > 0 && !focusTarget) {
+      hasCenteredFleetRef.current = true
+      camStateRef.current.targetLon = fleetDefaultCenter[0]
+      camStateRef.current.targetLat = fleetDefaultCenter[1]
+    }
+  }, [graph.realStationCount, fleetDefaultCenter, focusTarget])
+
+  useEffect(() => {
+    camStateRef.current.targetLon = fleetDefaultCenter[0]
+    camStateRef.current.targetLat = fleetDefaultCenter[1]
     camStateRef.current.velLon = 0
     camStateRef.current.velLat = 0
   }, [resetSignal])
