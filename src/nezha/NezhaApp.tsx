@@ -1,6 +1,6 @@
 // 哪吒主题：照哪吒 V1 默认前台（hamster1963/nezha-dash-v1，Apache-2.0）的页面结构与视觉重写，
 // 数据仍是本站的主控快照；来源说明见 NOTICE.md。点卡片进详情沿用 Lite 的六标签详情页。
-import { lazy, memo, Suspense, useEffect, useMemo, useState } from 'react'
+import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDown, ArrowDownUp, ArrowUp, Columns3, Map as MapIcon, Moon, Network, Search, Share2, Sun, SunMoon } from 'lucide-react'
 import type { ProbePayload, ProbeServer, ThemeName } from '../types'
 import { ThemeSelect } from '../ThemePicker'
@@ -9,10 +9,10 @@ import { Twemoji } from '../Twemoji'
 import { applyAppearance, getNezhaMode, getThemeOverride, setNezhaMode } from '../use-probe'
 import { useNetworkSpeed } from '../use-network-speed'
 import { bytes, hasLeadingFlag, probeRegion, regionFlag } from '../server-format'
-import { SystemIcon, displayReturnRoute, routeCarrierLabels } from '../components/ServerVisuals'
+import { SystemIcon, routeCarrierLabels } from '../components/ServerVisuals'
 import { ProbeLicenseBar } from '../components/ProbeLicenseBar'
 import { ForwardOverview } from '../deferred'
-import { billingInfo, cpuPct, osShortName, diskPct, memPct, nezhaOverview, NEZHA_SORT_LABELS, NEZHA_SORT_TYPES, regionTabs, selectNezhaServers, totalDown, totalUp, uptimeLabel, usageTone, type NezhaSortOrder, type NezhaSortType, type NezhaStatus } from './nezha-model'
+import { billingInfo, cpuPct, osShortName, diskPct, memPct, nezhaOverview, normalizeReturnRouteType, NEZHA_SORT_LABELS, NEZHA_SORT_TYPES, regionTabs, selectNezhaServers, totalDown, totalUp, uptimeLabel, usageTone, type NezhaSortOrder, type NezhaSortType, type NezhaStatus } from './nezha-model'
 import '../mini/mini.css'
 import './nezha.css'
 
@@ -67,11 +67,7 @@ export default function NezhaApp({ data, error, onThemeChange }: { data: ProbePa
               <button type="button" className="nz-round-button" aria-pressed={showMap} aria-label={showMap ? '收起地区分布' : '展开地区分布'} title="地区分布" onClick={() => toggle('jiwo-nezha-map', showMap, setShowMap)}><MapIcon size={13} /></button>
               {forwardEnabled && <button type="button" className="nz-round-button" aria-pressed={showForward} aria-label={showForward ? '隐藏转发链' : '显示转发链'} title="转发链拓扑与延迟" onClick={() => toggle('jiwo-nezha-forward', showForward, setShowForward)}><Share2 size={13} /></button>}
               <button type="button" className="nz-round-button" aria-pressed={inline} aria-label={inline ? '切换为卡片视图' : '切换为列表视图'} title={inline ? '卡片视图' : '列表视图'} onClick={() => toggle('jiwo-nezha-inline', inline, setInline)}><Columns3 size={13} /></button>
-              {tabs.length > 2 && (
-                <div className="nz-group-switch" role="tablist" aria-label="按地区分组">
-                  {tabs.map((tab) => <button key={tab.key} type="button" role="tab" aria-selected={group === tab.key} onClick={() => setGroup(tab.key)}><Twemoji>{tab.label}</Twemoji></button>)}
-                </div>
-              )}
+              {tabs.length > 2 && <GroupSwitch tabs={tabs} group={group} onChange={setGroup} />}
             </section>
             <label className="nz-pill nz-search"><Search size={14} /><input type="search" aria-label="搜索服务器" placeholder="搜索" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
             <div className={`nz-pill nz-sort${sort !== 'default' ? ' is-active' : ''}`}>
@@ -197,10 +193,57 @@ function Billing({ server }: { server: ProbeServer }) {
   )
 }
 
+// 地区分组横向滚动条：内容溢出时按滚动位置显隐边缘淡出遮罩，避免硬截断
+function GroupSwitch({ tabs, group, onChange }: { tabs: Array<{ key: string; label: string }>; group: string; onChange: (key: string) => void }) {
+  const scrollerRef = useRef<HTMLDivElement>(null)
+  const [fade, setFade] = useState({ left: false, right: false })
+  useEffect(() => {
+    const el = scrollerRef.current
+    if (!el) return
+    const update = () => {
+      const left = el.scrollLeft > 2
+      const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 2
+      setFade((prev) => (prev.left === left && prev.right === right ? prev : { left, right }))
+    }
+    update()
+    el.addEventListener('scroll', update, { passive: true })
+    window.addEventListener('resize', update)
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(update) : null
+    observer?.observe(el)
+    return () => {
+      el.removeEventListener('scroll', update)
+      window.removeEventListener('resize', update)
+      observer?.disconnect()
+    }
+  }, [tabs])
+  return (
+    <div className="nz-group-switch-wrap">
+      <div
+        ref={scrollerRef}
+        className="nz-group-switch"
+        role="tablist"
+        aria-label="按地区分组"
+        data-fade-left={fade.left ? 'true' : undefined}
+        data-fade-right={fade.right ? 'true' : undefined}
+      >
+        {tabs.map((tab) => <button key={tab.key} type="button" role="tab" aria-selected={group === tab.key} onClick={() => onChange(tab.key)}><Twemoji>{tab.label}</Twemoji></button>)}
+      </div>
+    </div>
+  )
+}
+
 // 哪吒前台的 PlanInfo：流量额度（绿）与三网回程（蓝）两种标签
 function Plan({ server }: { server: ProbeServer }) {
-  const routes = (server.return_routes || []).filter((route) => route.route_type && !/unknown/i.test(route.route_type))
-  const carriers = routes.map((route) => `${routeCarrierLabels[route.carrier as keyof typeof routeCarrierLabels] || route.carrier} ${displayReturnRoute(route.route_type || '')}`)
+  const rawRoutes = server.return_routes || []
+  const byCarrier = new Map(rawRoutes.map((route) => [route.carrier, route]))
+  const carriers = rawRoutes.length
+    ? (['telecom', 'unicom', 'mobile'] as const).map((carrier) => {
+        const route = byCarrier.get(carrier)
+        const base = normalizeReturnRouteType(route?.route_type)
+        const routeType = carrier === 'telecom' && server.telecom_paid_peer && base === '163' ? '163 PP' : base
+        return `${routeCarrierLabels[carrier]} ${routeType}`
+      })
+    : []
   if (!server.traffic_limit && !carriers.length) return null
   return (
     <section className="nz-plan">
@@ -227,7 +270,7 @@ const NezhaCard = memo(function NezhaCard({ server, index }: { server: ProbeServ
   if (!server.online) {
     return (
       <article className="nz-card nz-server is-offline" {...link} aria-label={`${name}（离线），查看详情`}>
-        <section className="nz-server-name"><i className="nz-dot red" /><Flag server={server} /><div><p><Twemoji>{name}</Twemoji></p><Billing server={server} /></div></section>
+        <section className="nz-server-name"><i className="nz-dot red" /><Flag server={server} /><div><p title={name}><Twemoji>{name}</Twemoji></p><Billing server={server} /></div></section>
         <Plan server={server} />
       </article>
     )
@@ -241,7 +284,7 @@ const NezhaCard = memo(function NezhaCard({ server, index }: { server: ProbeServ
   ]
   return (
     <article className="nz-card nz-server" {...link} aria-label={`${name}，查看详情`}>
-      <section className="nz-server-name"><i className="nz-dot green" /><Flag server={server} /><div><p><Twemoji>{name}</Twemoji></p><Billing server={server} /></div></section>
+      <section className="nz-server-name"><i className="nz-dot green" /><Flag server={server} /><div><p title={name}><Twemoji>{name}</Twemoji></p><Billing server={server} /></div></section>
       <div className="nz-server-body">
         <section className="nz-metrics">
           {metrics.map((item) => <div key={item.label}><p>{item.label}</p><strong>{item.value}</strong>{item.bar !== undefined && <UsageBar value={item.bar} />}</div>)}
@@ -260,7 +303,7 @@ const NezhaInlineCard = memo(function NezhaInlineCard({ server, index }: { serve
   const networkSpeed = useNetworkSpeed()
   const link = useDetailLink(index)
   const name = server.name || `服务器 ${index + 1}`
-  const head = <section className="nz-server-name"><i className={server.online ? 'nz-dot green' : 'nz-dot red'} /><Flag server={server} /><div><p><Twemoji>{name}</Twemoji></p><Billing server={server} /></div></section>
+  const head = <section className="nz-server-name"><i className={server.online ? 'nz-dot green' : 'nz-dot red'} /><Flag server={server} /><div><p title={name}><Twemoji>{name}</Twemoji></p><Billing server={server} /></div></section>
   if (!server.online) return <article className="nz-card nz-inline is-offline" {...link} aria-label={`${name}（离线），查看详情`}>{head}</article>
   const columns: Array<{ label: string; value: React.ReactNode; bar?: number; icon?: boolean }> = [
     { label: '系统', value: osShortName(server.os), icon: true },

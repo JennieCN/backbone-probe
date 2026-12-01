@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { toMmwxNode, toMmwxPingHistory, toMmwxRecord } from './mmwx-adapter.ts'
+import { regionToLocalizedName } from '../utils/region.ts'
 
 test('maps current-period fields without mixing them with cumulative counters', () => {
   const server = {
@@ -72,4 +73,29 @@ test('renewal cycles map to Komari billing days, including multi-year terms', ()
     assert.equal(toMmwxNode({ online: true, renewal_cycle }, 0).billing_cycle, days)
   }
   assert.equal(toMmwxNode({ online: true }, 0).billing_cycle, undefined)
+})
+
+test('normalizes missing or unknown return_routes route_type to 未知', () => {
+  const node = toMmwxNode({
+    online: true,
+    return_routes: [
+      { carrier: 'telecom', route_type: 'Unknown' },
+      { carrier: 'unicom', route_type: '回程未知' },
+      { carrier: 'mobile', route_type: '  ' },
+      { carrier: 'telecom', route_type: 'CN2 GIA' },
+    ],
+  }, 0)
+  assert.deepEqual(
+    node.return_routes?.map((r) => r.route_type),
+    ['未知', '未知', '未知', 'CN2 GIA'],
+  )
+})
+
+test('resolves ISO codes and emoji flags to localized Chinese region names', () => {
+  assert.equal(regionToLocalizedName('US'), '美国')
+  assert.equal(regionToLocalizedName('HK'), '香港')
+  assert.equal(regionToLocalizedName('JP'), '日本')
+  assert.equal(regionToLocalizedName('TW'), '台湾')
+  assert.equal(regionToLocalizedName('🇸🇬'), '新加坡')
+  assert.equal(regionToLocalizedName('其他'), '其他')
 })

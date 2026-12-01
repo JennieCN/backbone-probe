@@ -866,9 +866,9 @@ export function NodeDetailPage({
                                 textOverflow: 'ellipsis',
                                 whiteSpace: 'nowrap',
                               }}
-                              title={route.route_type}
+                              title={formatRouteType(route.route_type)}
                             >
-                              {route.route_type}
+                              {formatRouteType(route.route_type)}
                             </div>
                             {(route.region || route.tested_at) && (
                               <div
@@ -1250,6 +1250,12 @@ function PingTargetCard({
 
 function routeCarrierLabel(carrier: 'telecom' | 'unicom' | 'mobile') {
   return carrier === 'telecom' ? '电信' : carrier === 'unicom' ? '联通' : '移动'
+}
+
+function formatRouteType(value?: string) {
+  const trimmed = value?.trim() || ''
+  if (!trimmed || /^unknown$/i.test(trimmed) || trimmed === '回程未知') return '未知'
+  return trimmed
 }
 
 function formatRouteTime(value?: string) {

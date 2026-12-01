@@ -600,30 +600,32 @@ export function BackboneFleetOverview({ data, privacyMode, initialTab = 'nodes' 
       </div>
 
       {/* Sub-view Navigation Tabs */}
-      <nav className="bfo-subtabs" role="tablist">
-        {(
-          [
-            ['nodes', <LayoutGrid size={13} key="n" />, t('tabNodes'), servers.length],
-            ['traffic', <BarChart3 size={13} key="t" />, t('tabTraffic'), null],
-            ['billing', <Wallet size={13} key="b" />, t('tabBilling'), null],
-            ['insights', <Flame size={13} key="i" />, t('tabInsights'), null],
-            ['forward', <Network size={13} key="f" />, t('tabForward'), forward.length],
-          ] as Array<[FleetOverviewTab, React.ReactNode, string, number | null]>
-        ).map(([key, icon, label, badge]) => (
-          <button
-            key={key}
-            type="button"
-            role="tab"
-            aria-selected={tab === key}
-            className={`bfo-subtab ${tab === key ? 'is-active' : ''}`}
-            onClick={() => setTab(key)}
-          >
-            {icon}
-            <span>{label}</span>
-            {badge !== null && badge > 0 && <em className="bb-mono">{badge}</em>}
-          </button>
-        ))}
-      </nav>
+      <div className="bfo-subtabs-wrap">
+        <nav className="bfo-subtabs" role="tablist">
+          {(
+            [
+              ['nodes', <LayoutGrid size={13} key="n" />, t('tabNodes'), servers.length],
+              ['traffic', <BarChart3 size={13} key="t" />, t('tabTraffic'), null],
+              ['billing', <Wallet size={13} key="b" />, t('tabBilling'), null],
+              ['insights', <Flame size={13} key="i" />, t('tabInsights'), null],
+              ['forward', <Network size={13} key="f" />, t('tabForward'), forward.length],
+            ] as Array<[FleetOverviewTab, React.ReactNode, string, number | null]>
+          ).map(([key, icon, label, badge]) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={tab === key}
+              className={`bfo-subtab ${tab === key ? 'is-active' : ''}`}
+              onClick={() => setTab(key)}
+            >
+              {icon}
+              <span>{label}</span>
+              {badge !== null && badge > 0 && <em className="bb-mono">{badge}</em>}
+            </button>
+          ))}
+        </nav>
+      </div>
 
       {/* TAB 1: NODES CARDS & TABLE */}
       {tab === 'nodes' && (

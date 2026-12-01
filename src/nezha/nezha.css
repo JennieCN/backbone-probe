@@ -79,7 +79,7 @@
 .nz-main,
 .nz-header {
   width: 100%;
-  max-width: 1024px;
+  max-width: 1160px;
   margin: 0 auto;
 }
 
@@ -340,15 +340,38 @@
   color: #2563eb !important;
   background: #dbeafe;
 }
+.nz-group-switch-wrap {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+  border-radius: 50px;
+  padding: 3px;
+  overflow: hidden;
+  background: var(--nz-secondary);
+}
 .nz-group-switch {
   display: flex;
   min-width: 0;
   gap: 4px;
   overflow-x: auto;
-  border-radius: 50px;
-  padding: 3px;
-  background: var(--nz-secondary);
+  border-radius: 46px;
   scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.nz-group-switch[data-fade-right='true'] {
+  padding-right: 18px;
+  -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 26px), transparent 100%);
+  mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 26px), transparent 100%);
+}
+.nz-group-switch[data-fade-left='true']:not([data-fade-right='true']) {
+  padding-left: 14px;
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 22px, #000 100%);
+  mask-image: linear-gradient(to right, transparent 0, #000 22px, #000 100%);
+}
+.nz-group-switch[data-fade-left='true'][data-fade-right='true'] {
+  padding-right: 18px;
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 20px, #000 calc(100% - 26px), transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0, #000 20px, #000 calc(100% - 26px), transparent 100%);
 }
 .nz-group-switch::-webkit-scrollbar {
   display: none;
@@ -616,32 +639,43 @@
   width: 100%;
   align-items: center;
   justify-content: space-between;
-  gap: 4px;
+  gap: 6px;
 }
 .nz-transfer span {
   display: flex;
   flex: 1;
   justify-content: center;
-  border: 1px solid transparent;
+  border: 1px solid var(--nz-border);
   border-radius: 8px;
-  padding: 2px 10px;
+  padding: 3px 10px;
   font-size: 11px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  box-shadow: 0 4px 6px -1px rgb(229 229 229 / 30%);
 }
 .nz-transfer .secondary {
-  background: var(--nz-secondary);
+  color: #1e3a8a;
+  background: #eff6ff;
+  border-color: #bfdbfe;
 }
 .nz-transfer .outline {
-  border-color: var(--nz-border);
+  color: #581c87;
+  background: #faf5ff;
+  border-color: #e9d5ff;
 }
-:root.theme-nezha.dark .nz-transfer span {
-  box-shadow: none;
+:root.theme-nezha.dark .nz-transfer .secondary {
+  color: #bfdbfe;
+  background: rgba(37, 99, 235, 0.16);
+  border-color: rgba(96, 165, 250, 0.35);
+}
+:root.theme-nezha.dark .nz-transfer .outline {
+  color: #e9d5ff;
+  background: rgba(147, 51, 234, 0.16);
+  border-color: rgba(192, 132, 252, 0.35);
 }
 .nz-billing p {
   color: var(--nz-muted-fg);
-  font-size: 10px;
+  font-size: 11px;
 }
 .nz-billing p.is-expired {
   color: #dc2626;
@@ -650,31 +684,35 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   margin-top: 2px;
 }
 .nz-plan span {
   width: fit-content;
-  border-radius: 5px;
-  padding: 1.5px 3px;
-  font-size: 9px;
-  line-height: 1.3;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 2px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.35;
 }
 .nz-plan .green {
-  color: #bbf7d0;
-  background: #16a34a;
+  color: #ffffff;
+  background: #15803d;
 }
 .nz-plan .blue {
-  color: #bfdbfe;
-  background: #2563eb;
+  color: #ffffff;
+  background: #1d4ed8;
 }
 :root.theme-nezha.dark .nz-plan .green {
-  color: #86efac;
-  background: #166534;
+  color: #dcfce7;
+  background: #14532d;
+  border-color: rgba(74, 222, 128, 0.32);
 }
 :root.theme-nezha.dark .nz-plan .blue {
-  color: #93c5fd;
-  background: #1e40af;
+  color: #dbeafe;
+  background: #1e3a8a;
+  border-color: rgba(96, 165, 250, 0.36);
 }
 
 /* 列表视图：一行一台，放不下时横向滚动 */
@@ -700,8 +738,14 @@
   cursor: pointer;
 }
 .nz-inline .nz-server-name {
-  width: 144px;
+  width: 192px;
   flex-shrink: 0;
+}
+.nz-inline .nz-server-name > div > p {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  overflow-wrap: normal;
 }
 .nz-inline.is-offline {
   min-height: 61px;
@@ -799,8 +843,14 @@
     flex-direction: row;
   }
   .nz-server .nz-server-name {
-    width: 140px;
+    width: clamp(172px, 16vw, 196px);
     flex-shrink: 0;
+  }
+  .nz-server .nz-server-name > div > p {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    overflow-wrap: normal;
   }
   .nz-server-body {
     min-width: 0;

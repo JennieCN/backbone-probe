@@ -373,6 +373,7 @@ export const ZH_EXACT: Record<string, string> = {
   '← Back to Overview': '← 返回总览',
 
   // —— 访客信息浮卡 ——
+  'EXTERNAL CONNECTION': '外部连接',
   'EXTERNAL CONNECTION · OBSERVED': '外部连接 · 已识别',
   'Close': '关闭',
   'RISK ·': '风险 ·',

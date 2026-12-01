@@ -19,6 +19,7 @@ import { Etch } from '@/components/atoms/Etch'
 import { SerialPlate } from '@/components/atoms/SerialPlate'
 import { contentFs } from '@/utils/fontScale'
 import { useIsTablet } from '@/hooks/useMediaQuery'
+import { useElementWidth } from '@/hooks/useElementWidth'
 import { PanelFooterLink } from './PanelFooterLink'
 
 interface Props {
@@ -81,6 +82,10 @@ export function AttentionNeededTable({
   footerLink,
 }: Props) {
   const isCompact = useIsTablet()
+  const [wrapRef, wrapWidth] = useElementWidth<HTMLDivElement>(360)
+  const isNarrow = isCompact || wrapWidth < 560
+  const showStatus = !isNarrow || wrapWidth >= 340
+  const showWideCols = !isNarrow
 
   return (
     <div
@@ -117,11 +122,11 @@ export function AttentionNeededTable({
           ✓ All nodes nominal — no attention required.
         </div>
       ) : (
-        <div className="ran-attention-table-scroll">
+        <div ref={wrapRef} className="ran-attention-table-scroll">
           <table
             style={{
               width: '100%',
-              minWidth: isCompact ? 390 : 620,
+              minWidth: showWideCols ? 560 : 0,
               borderCollapse: 'collapse',
               fontFamily: 'var(--font-mono)',
               fontVariantNumeric: 'tabular-nums',
@@ -144,7 +149,38 @@ export function AttentionNeededTable({
               >
                 NODE
               </th>
-              {!isCompact && (
+              {showStatus && (
+                <th
+                  style={{
+                    textAlign: 'left',
+                    padding: isNarrow ? '6px 6px' : '6px 8px',
+                    fontSize: contentFs(9),
+                    letterSpacing: '0.14em',
+                    color: 'var(--fg-3)',
+                    fontWeight: 500,
+                    borderBottom: '1px solid var(--edge-engrave)',
+                    width: isNarrow ? 44 : 70,
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  STATUS
+                </th>
+              )}
+              <th
+                style={{
+                  textAlign: 'left',
+                  padding: isNarrow ? '6px 0 6px 6px' : '6px 8px',
+                  fontSize: contentFs(9),
+                  letterSpacing: '0.14em',
+                  color: 'var(--fg-3)',
+                  fontWeight: 500,
+                  borderBottom: '1px solid var(--edge-engrave)',
+                  minWidth: isNarrow ? 116 : 140,
+                }}
+              >
+                ISSUE
+              </th>
+              {showWideCols && (
                 <th
                   style={{
                     textAlign: 'left',
@@ -154,40 +190,13 @@ export function AttentionNeededTable({
                     color: 'var(--fg-3)',
                     fontWeight: 500,
                     borderBottom: '1px solid var(--edge-engrave)',
-                    width: 70,
+                    width: 110,
                   }}
                 >
-                  STATUS
+                  IMPACT
                 </th>
               )}
-              <th
-                style={{
-                  textAlign: 'left',
-                  padding: '6px 8px',
-                  fontSize: contentFs(9),
-                  letterSpacing: '0.14em',
-                  color: 'var(--fg-3)',
-                  fontWeight: 500,
-                  borderBottom: '1px solid var(--edge-engrave)',
-                }}
-              >
-                ISSUE
-              </th>
-              <th
-                style={{
-                  textAlign: 'left',
-                  padding: '6px 8px',
-                  fontSize: contentFs(9),
-                  letterSpacing: '0.14em',
-                  color: 'var(--fg-3)',
-                  fontWeight: 500,
-                  borderBottom: '1px solid var(--edge-engrave)',
-                  width: 110,
-                }}
-              >
-                IMPACT
-              </th>
-              {!isCompact && (
+              {showWideCols && (
                 <th
                   style={{
                     textAlign: 'right',
@@ -229,36 +238,41 @@ export function AttentionNeededTable({
                     if (onNodeClick) (e.currentTarget as HTMLTableRowElement).style.background = 'transparent'
                   }}
                 >
-                  <td style={{ padding: '8px 8px 8px 0', whiteSpace: 'nowrap' }}>
-                    <span
-                      style={{
-                        display: 'inline-block',
-                        width: 6,
-                        height: 6,
-                        marginRight: 7,
-                        borderRadius: '50%',
-                        background: sevColor,
-                        verticalAlign: 'middle',
-                      }}
-                    />
-                    <span
-                      style={{
-                        color: 'var(--fg-0)',
-                        fontWeight: 500,
-                        fontFamily: 'var(--font-sans)',
-                        fontSize: contentFs(12),
-                      }}
-                    >
-                      {it.node.name ?? it.node.uuid.slice(0, 8)}
-                    </span>
+                  <td style={{ padding: '8px 8px 8px 0', verticalAlign: 'middle' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+                      <span
+                        style={{
+                          display: 'inline-block',
+                          width: 6,
+                          height: 6,
+                          borderRadius: '50%',
+                          background: sevColor,
+                          flexShrink: 0,
+                        }}
+                      />
+                      <span
+                        style={{
+                          color: 'var(--fg-0)',
+                          fontWeight: 500,
+                          fontFamily: 'var(--font-sans)',
+                          fontSize: contentFs(12),
+                          lineHeight: 1.3,
+                          overflowWrap: 'break-word',
+                        }}
+                      >
+                        {it.node.name ?? it.node.uuid.slice(0, 8)}
+                      </span>
+                    </div>
                   </td>
-                  {!isCompact && (
+                  {showStatus && (
                     <td
                       style={{
-                        padding: '8px',
+                        padding: isNarrow ? '8px 6px' : '8px',
                         color: isOnline ? 'var(--signal-good)' : 'var(--signal-bad)',
                         fontSize: contentFs(10),
                         letterSpacing: '0.08em',
+                        whiteSpace: 'nowrap',
+                        verticalAlign: 'middle',
                       }}
                     >
                       {isOnline ? 'online' : 'offline'}
@@ -266,34 +280,38 @@ export function AttentionNeededTable({
                   )}
                   <td
                     style={{
-                      padding: '8px',
+                      padding: isNarrow ? '8px 0 8px 6px' : '8px',
                       color: 'var(--fg-1)',
-                      whiteSpace: 'nowrap',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      maxWidth: 240,
+                      whiteSpace: 'normal',
+                      wordBreak: 'keep-all',
+                      overflowWrap: 'break-word',
+                      lineHeight: 1.35,
+                      verticalAlign: 'middle',
                     }}
                     title={it.reasons.join(' · ')}
                   >
                     {it.reasons[0] ?? '—'}
                     {it.reasons.length > 1 && (
-                      <span style={{ color: 'var(--fg-3)' }}> +{it.reasons.length - 1}</span>
+                      <span style={{ color: 'var(--fg-3)', whiteSpace: 'nowrap' }}> +{it.reasons.length - 1}</span>
                     )}
                   </td>
-                  <td style={{ padding: '8px' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <ImpactBar score={it.score} />
-                      <span style={{ color: sevColor, fontSize: contentFs(10), letterSpacing: '0.08em' }}>
-                        {severityLabel(it.score)}
-                      </span>
-                    </div>
-                  </td>
-                  {!isCompact && (
+                  {showWideCols && (
+                    <td style={{ padding: '8px', verticalAlign: 'middle' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <ImpactBar score={it.score} />
+                        <span style={{ color: sevColor, fontSize: contentFs(10), letterSpacing: '0.08em' }}>
+                          {severityLabel(it.score)}
+                        </span>
+                      </div>
+                    </td>
+                  )}
+                  {showWideCols && (
                     <td
                       style={{
                         padding: '8px 0 8px 8px',
                         textAlign: 'right',
                         color: 'var(--fg-2)',
+                        verticalAlign: 'middle',
                       }}
                     >
                       {fmtTime(it.lastSeenISO)}

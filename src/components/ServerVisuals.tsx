@@ -80,7 +80,9 @@ export const routeCarrierLabels = {
 export const goldRoutes = new Set(['CN2GIA', 'CTGGIA', '9929', 'CMIN2', '163PP', 'IEPL', 'IPLC'])
 
 export function displayReturnRoute(route: string): string {
-  return route.toUpperCase().replace(/[^A-Z0-9]/g, '') === 'CMIN' ? 'CMI' : route
+  const trimmed = route.trim()
+  if (!trimmed || trimmed.toLowerCase() === 'unknown') return '未知'
+  return trimmed.toUpperCase().replace(/[^A-Z0-9]/g, '') === 'CMIN' ? 'CMI' : trimmed
 }
 
 
@@ -110,7 +112,7 @@ export function ReturnRouteBadges({ routes, telecomPaidPeer, variant }: { routes
   const byCarrier = new Map(routes.map((route) => [route.carrier, route]))
   const items = (['telecom', 'unicom', 'mobile'] as const).map((carrier) => {
     const route = byCarrier.get(carrier)
-    const detectedRouteType = displayReturnRoute(route?.route_type || 'Unknown')
+    const detectedRouteType = displayReturnRoute(route?.route_type || '未知')
     const routeType = carrier === 'telecom' && telecomPaidPeer && detectedRouteType === '163' ? '163 PP' : detectedRouteType
     return { carrier, route, routeType, premium: goldRoutes.has(routeType.toUpperCase().replace(/[^A-Z0-9]/g, '')) }
   })

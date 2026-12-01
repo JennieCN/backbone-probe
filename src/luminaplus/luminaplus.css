@@ -20,13 +20,23 @@
 }
 /* Paper is an explicit third palette, not a replacement for Light or Carbon. */
 :root.theme-luminaplus.lp-paper:not(.dark):not(.gold) {
-  --lp-page: #f5f3ed; --lp-surface: #fdfcf8; --lp-soft: #efede6; --lp-text: #302e29;
-  --lp-secondary: #625d52; --lp-muted: #746f65; --lp-border: #dedad0; --lp-track: #ede9df;
-  --lp-cpu: #8da5b5; --lp-memory: #a797b5; --lp-disk: #c48f72; --lp-load: #bf98a3;
-  --lp-blue: #54758b; --lp-green: #547660; --lp-accent: #b45538; --lp-warn: #926724; --lp-red: #ad5155;
-  --lp-tint: #f1e3d9; --lp-on-tint: #8f432d; --lp-ping-good: #8ba994;
-  --lp-speed-low: #9b6a26; --lp-speed-high: #a65d3e;
-  --lp-traffic-end: #b4ad80; --lp-ping-warn: #c3a36f; --lp-ping-bad: #c78e87;
+  --lp-page: #f4f1ea; --lp-surface: #fdfcf8; --lp-soft: #eae5da; --lp-text: #292621;
+  --lp-secondary: #4a443a; --lp-muted: #5c564b; --lp-border: #cfc8b8; --lp-track: #d9d2c3;
+  --lp-cpu: #6d8da3; --lp-memory: #89779e; --lp-disk: #ba7b59; --lp-load: #ae7d8b;
+  --lp-blue: #3c6078; --lp-green: #386349; --lp-accent: #a6462b; --lp-warn: #825717; --lp-red: #9e3f43;
+  --lp-tint: #f1e1d4; --lp-on-tint: #7e3520; --lp-ping-good: #6c937a;
+  --lp-speed-low: #865718; --lp-speed-high: #9a492b;
+  --lp-traffic-end: #9d945f; --lp-ping-warn: #b58d4f; --lp-ping-bad: #bd766e;
+}
+:root.theme-luminaplus.lp-paper:not(.dark):not(.gold) .lp-badges > span {
+  border: 1px solid color-mix(in srgb, var(--lp-border) 90%, transparent);
+}
+:root.theme-luminaplus.lp-paper:not(.dark):not(.gold) .lp-badges .is-online {
+  border-color: color-mix(in srgb, var(--lp-green) 36%, var(--lp-border));
+  background: color-mix(in srgb, var(--lp-green) 12%, var(--lp-surface));
+}
+:root.theme-luminaplus:not(.dark):not(.gold) .lp-app img.emoji {
+  filter: drop-shadow(0 0 0.65px rgba(48, 46, 41, 0.4));
 }
 :root.theme-luminaplus:is(.dark, .gold) {
   --lp-page: #202021; --lp-surface: #161617; --lp-soft: #242426; --lp-text: #f3f3f5;
@@ -588,7 +598,10 @@
   .lp-search { flex-basis: 100%; }
   .lp-filter { width: 100%; }
   .lp-filter button { flex: 1; justify-content: center; }
-  .lp-toolbar > select { flex: 1; max-width: none; width: 40%; }
+  .lp-toolbar > select { flex: 1 1 130px; max-width: none; width: auto; min-width: 0; }
+  .lp-region-filter { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; padding-right: 22px; -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 22px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 22px), transparent); }
+  .lp-region-filter::-webkit-scrollbar { display: none; }
+  .lp-region-filter button { flex: 0 0 auto; white-space: nowrap; padding: 6px 9px; }
   :root.theme-luminaplus .mini-detail-backdrop { padding: 14px 10px; }
   :root.theme-luminaplus .mini-detail-header { padding: 18px 14px 14px; }
   :root.theme-luminaplus .mini-detail-heading h2 { font-size: 18px; }
@@ -602,6 +615,11 @@
   :root.theme-luminaplus .mini-detail-routes { grid-template-columns: minmax(0,1fr); }
 }
 @media (max-width: 580px) { .lp-view-mini { grid-template-columns: minmax(0,1fr); } }
+@media (max-width: 540px) {
+  .lp-toolbar > select { flex: 1 1 calc(50% - 4px); }
+  .lp-app .lp-view-picker { width: 100%; margin-left: 0; }
+  .lp-app .lp-view-picker button { flex: 1; width: auto; }
+}
 @media (max-width: 390px) {
   .lp-header-inner { padding: 12px; gap: 8px; }
   .lp-brand-mark { display: none; }

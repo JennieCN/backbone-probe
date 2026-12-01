@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { billingInfo, nezhaOverview, osShortName, regionTabs, selectNezhaServers, uptimeLabel, usageTone } from './nezha-model.ts'
+import { billingInfo, nezhaOverview, normalizeReturnRouteType, osShortName, regionTabs, selectNezhaServers, uptimeLabel, usageTone } from './nezha-model.ts'
 
 const servers = [
   { name: 'b', online: true, region: '🇭🇰', cpu_pct: 20, mem_used: 1, mem_total: 4, upload_speed: 10, download_speed: 30, traffic_used_up: 100, traffic_used_down: 300, uptime: 90000 },
@@ -57,4 +57,13 @@ test('系统简称：取发行版名，Windows / macOS 统一写法', () => {
   assert.equal(osShortName('Ubuntu 24.04.1 LTS'), 'Ubuntu')
   assert.equal(osShortName('Microsoft Windows Server 2022'), 'Windows')
   assert.equal(osShortName(''), '—')
+})
+
+test('回程类型归一化：缺失、Unknown 与回程未知统一为「未知」', () => {
+  assert.equal(normalizeReturnRouteType(undefined), '未知')
+  assert.equal(normalizeReturnRouteType(''), '未知')
+  assert.equal(normalizeReturnRouteType('Unknown'), '未知')
+  assert.equal(normalizeReturnRouteType('回程未知'), '未知')
+  assert.equal(normalizeReturnRouteType('CMIN'), 'CMI')
+  assert.equal(normalizeReturnRouteType('CN2 GIA'), 'CN2 GIA')
 })

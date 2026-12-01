@@ -1296,7 +1296,7 @@ export default function BackboneServerDetail({
                 >
                   <i />
                   <em>{c.code === 'CT' ? '中国电信' : c.code === 'CU' ? '中国联通' : '中国移动'}</em>
-                  <strong>{c.routeType}</strong>
+                  <strong>{/^(unknown|回程未知)$/i.test(c.routeType.trim()) ? '未知' : c.routeType}</strong>
                 </span>
               ))}
             </div>

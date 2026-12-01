@@ -5,6 +5,7 @@ import { ZH_EXACT, ZH_PATTERNS } from './zh.ts'
 
 test('精确词条与带数字的模板都能翻译，保留首尾空白', () => {
   assert.equal(translateText('Overview'), '总览')
+  assert.equal(translateText('EXTERNAL CONNECTION'), '外部连接')
   assert.equal(translateText('  ACTIVE ALERTS '), '  活跃告警 ')
   assert.equal(translateText('14s ago'), '14 秒前')
   assert.equal(translateText('7,512 records'), '7,512 条记录')

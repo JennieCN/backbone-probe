@@ -508,6 +508,21 @@ body {
   -webkit-overflow-scrolling: touch;
 }
 
+.ran-scroll-row {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+.ran-scroll-row::-webkit-scrollbar {
+  display: none;
+}
+.ran-scroll-row--fade-right {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
+}
+
 /* Lift on hover — the plate rises off the sheet and its shadow lengthens,
    which is what sells the depth. Opt in with .precision-card.liftable so
    static panels don't wobble under the cursor. */

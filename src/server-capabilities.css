@@ -239,6 +239,11 @@ button.probe-unlock-button:hover { border-color: var(--cap-unlock-color, var(--c
 .gm-app .probe-connections--card { --cap-fg: #f8fafc; --cap-muted: #94a3b8; }
 .gm-app.gm-light .probe-connections--card { --cap-fg: #1e293b; --cap-muted: #64748b; }
 @media (max-width: 480px) {
+  .lumina-network-row { grid-template-columns: 1fr; row-gap: 6px; }
+  .lumina-network-row .card-speed-pair { gap: 12px; }
+  .lumina-network-row .card-speed-pair > span { font-size: 12px; gap: 4px; }
+  .lumina-network-row .card-speed-value { overflow: visible; text-overflow: clip; }
+  .lumina-network-row .probe-connections.probe-connections--inline { gap: 12px; font-size: 12px; }
   .probe-unlock-dialog { padding: 18px; }
   button.probe-unlock-button { flex-basis: 30px; width: 30px; height: 30px; }
   .probe-unlock-details > summary { flex-wrap: wrap; }

@@ -1200,7 +1200,7 @@ export function BackboneOrbitRadar({
               {focusedProf.carriers.map((c) => (
                 <span key={c.code} style={{ '--chip-color': c.color } as React.CSSProperties}>
                   <i />
-                  {c.shortPrefix} {c.routeType}
+                  {c.shortPrefix} {/^(unknown|回程未知)$/i.test(c.routeType.trim()) ? '未知' : c.routeType}
                 </span>
               ))}
             </div>

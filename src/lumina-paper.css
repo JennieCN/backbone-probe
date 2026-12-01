@@ -10,12 +10,12 @@
   --radius: 16px; --lumina-top-glow: none; --lumina-card-shadow: 0 1px 3px rgb(48 46 41 / 4%);
   --progress-cpu: #9bafb8; --progress-memory: #b2a4b8; --progress-swap: #a5a6b9;
   --progress-disk: #c5a591; --progress-network: #98ada0; --progress-load: #c2a3ae;
-  --status-success: #536e60; --status-warning: #886d43; --status-error: #a15f65;
+  --status-success: #367858; --status-warning: #c27803; --status-error: #c8373b;
   --traffic-up: #536d7b; --traffic-down: #536e60;
   --lumina-pulse-low: #bbc9ce; --lumina-pulse-mid: #a7bac2;
   --lumina-pulse-high: #94aab5; --lumina-pulse-peak: #8099a6;
-  --lumina-health-good: #98ada0; --lumina-health-fair: #b2b7a0;
-  --lumina-health-warning: #c6b28e; --lumina-health-poor: #c5a591; --lumina-health-bad: #be969c;
+  --lumina-health-good: #7ea88f; --lumina-health-fair: #a8b878;
+  --lumina-health-warning: #d99b26; --lumina-health-poor: #df6d38; --lumina-health-bad: #d64545;
   --lumina-heat: linear-gradient(to right, var(--lumina-health-good) 0%, var(--lumina-health-good) 25%, var(--lumina-health-fair) 45%, var(--lumina-health-warning) 65%, var(--lumina-health-poor) 85%, var(--lumina-health-bad) 100%);
   --bg: var(--page-bg); --card: var(--surface); --text: var(--foreground); --accent: var(--primary);
   color: var(--foreground); background: var(--page-bg); color-scheme: light;
@@ -27,12 +27,12 @@
   --lumina-card-shadow: 0 1px 3px rgb(0 0 0 / 12%);
   --progress-cpu: #a7bbc4; --progress-memory: #c0b3c5; --progress-swap: #b4b5c8;
   --progress-disk: #cfb5a2; --progress-network: #adc1b2; --progress-load: #d0b4bc;
-  --status-success: #b0c7b6; --status-warning: #d2be98; --status-error: #d6a5ac;
+  --status-success: #7fc89b; --status-warning: #f0b44c; --status-error: #f26d6d;
   --traffic-up: #b0c6d0; --traffic-down: #b0c7b6;
   --lumina-pulse-low: #7d949e; --lumina-pulse-mid: #90a7b0;
   --lumina-pulse-high: #a3b8c0; --lumina-pulse-peak: #b7c9d0;
-  --lumina-health-good: #adc1b2; --lumina-health-fair: #bfc7ac;
-  --lumina-health-warning: #d2be98; --lumina-health-poor: #cfb5a2; --lumina-health-bad: #d0aab1;
+  --lumina-health-good: #86b99a; --lumina-health-fair: #b4c77c;
+  --lumina-health-warning: #eab349; --lumina-health-poor: #ee8243; --lumina-health-bad: #ef5b5b;
   color-scheme: dark;
 }
 :root.theme-lumina:not(.gold):not(.platinum) body {

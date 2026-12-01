@@ -190,3 +190,87 @@ export function isoToLonLat(iso: string | undefined): [number, number] | undefin
 export function regionToLonLat(region: string | undefined): [number, number] | undefined {
   return isoToLonLat(regionToISO(region))
 }
+
+const ISO_ZH_NAMES: Record<string, string> = {
+  CN: '中国',
+  HK: '香港',
+  TW: '台湾',
+  MO: '澳门',
+  JP: '日本',
+  KR: '韩国',
+  SG: '新加坡',
+  MY: '马来西亚',
+  ID: '印度尼西亚',
+  TH: '泰国',
+  VN: '越南',
+  PH: '菲律宾',
+  IN: '印度',
+  AE: '阿联酋',
+  TR: '土耳其',
+  IL: '以色列',
+  RU: '俄罗斯',
+  UA: '乌克兰',
+  GB: '英国',
+  IE: '爱尔兰',
+  FR: '法国',
+  DE: '德国',
+  NL: '荷兰',
+  BE: '比利时',
+  LU: '卢森堡',
+  CH: '瑞士',
+  AT: '奥地利',
+  IT: '意大利',
+  ES: '西班牙',
+  PT: '葡萄牙',
+  SE: '瑞典',
+  NO: '挪威',
+  FI: '芬兰',
+  DK: '丹麦',
+  PL: '波兰',
+  CZ: '捷克',
+  RO: '罗马尼亚',
+  GR: '希腊',
+  ZA: '南非',
+  AU: '澳大利亚',
+  NZ: '新西兰',
+  US: '美国',
+  CA: '加拿大',
+  MX: '墨西哥',
+  BR: '巴西',
+  AR: '阿根廷',
+  CL: '智利',
+}
+
+let zhRegionDisplay: Intl.DisplayNames | null | undefined
+
+function lookupIntlZhRegion(iso: string): string | undefined {
+  if (zhRegionDisplay === undefined) {
+    try {
+      zhRegionDisplay =
+        typeof Intl !== 'undefined' && typeof Intl.DisplayNames === 'function'
+          ? new Intl.DisplayNames(['zh-Hans'], { type: 'region' })
+          : null
+    } catch {
+      zhRegionDisplay = null
+    }
+  }
+  try {
+    return zhRegionDisplay?.of(iso) || undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Resolve a region value (ISO-2 code, emoji flag, or already-localized label)
+ * into a concise localized Chinese region name for display.
+ */
+export function regionToLocalizedName(region: string | undefined): string | undefined {
+  const trimmed = region?.trim()
+  if (!trimmed) return undefined
+  const iso = regionToISO(trimmed)
+  if (iso) {
+    return ISO_ZH_NAMES[iso] ?? lookupIntlZhRegion(iso) ?? iso
+  }
+  return trimmed
+}

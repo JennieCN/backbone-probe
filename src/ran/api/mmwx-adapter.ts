@@ -42,6 +42,12 @@ function compactRegion(server: ProbeServer) {
   return countryCode(server) || server.region?.trim() || '未分组'
 }
 
+function normalizeRouteType(value?: string) {
+  const trimmed = value?.trim() || ''
+  if (!trimmed || /^unknown$/i.test(trimmed) || trimmed === '回程未知') return '未知'
+  return trimmed
+}
+
 function currencySymbol(code?: string) {
   if (!code) return undefined
   const symbols: Record<string, string> = {
@@ -82,7 +88,10 @@ export function toMmwxNode(server: ProbeServer, index: number): KomariNode {
     provider: server.provider_name,
     provider_url: server.provider_url,
     telecom_paid_peer: server.telecom_paid_peer,
-    return_routes: server.return_routes,
+    return_routes: server.return_routes?.map((route) => ({
+      ...route,
+      route_type: normalizeRouteType(route.route_type),
+    })),
     weight: index,
     hidden: false,
     flag: countryCode(server),

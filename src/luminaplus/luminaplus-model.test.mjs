@@ -170,7 +170,7 @@ test('popover fits below anchor, flips above, and clamps at narrow viewport edge
   assert.deepEqual(trafficPopoverPosition({ ...anchor, top: 600, bottom: 630 }, 340, 400, 1280, 900), { left: 340, top: 192 })
   assert.deepEqual(trafficPopoverPosition({ left: 10, right: 40, top: 100, bottom: 130 }, 296, 336, 320, 360), { left: 12, top: 12 })
 })
-import { filledSegments, loadMetric, quotaMetric, resetDays, speedTone, parseLuminaPlusView, LUMINA_PLUS_VIEWS, assetOverview, nextSpeedTrails, pulseStrength, PULSE_POINTS, regionKey, combinedSpeedTrail } from './luminaplus-model.ts'
+import { filledSegments, formatLoadAverage, loadMetric, normalizeReturnRoutes, quotaMetric, resetDays, speedTone, parseLuminaPlusView, LUMINA_PLUS_VIEWS, assetOverview, nextSpeedTrails, pulseStrength, PULSE_POINTS, regionKey, combinedSpeedTrail } from './luminaplus-model.ts'
 
 test('segments preserve small values, cap overflow, and do not fabricate missing usage', () => {
   for (const value of [undefined, NaN, Infinity, -1, 0]) assert.equal(filledSegments(value), 0)
@@ -184,6 +184,27 @@ test('load is normalized by actual core count only', () => {
   assert.equal(loadMetric({ loadavg: 'unknown', cpu_cores: 2 }).value, undefined)
   assert.equal(loadMetric({ loadavg: '-1 0 0', cpu_cores: 2 }).value, undefined)
   assert.equal(loadMetric({ loadavg: '1', cpu_cores: 0 }).percent, undefined)
+})
+test('load average formatting keeps only 1/5/15-min averages and handles missing values', () => {
+  assert.equal(formatLoadAverage('0.00 0.00 0.00 1/90 495634'), '0.00 / 0.00 / 0.00')
+  assert.equal(formatLoadAverage('  0.04 0.02 0.00 2/82 340613  '), '0.04 / 0.02 / 0.00')
+  assert.equal(formatLoadAverage('0.25 0.50 1.00'), '0.25 / 0.50 / 1.00')
+  assert.equal(formatLoadAverage(undefined), '负载未上报')
+  assert.equal(formatLoadAverage('   '), '负载未上报')
+})
+test('return routes replace missing or Unknown carrier types with 未知', () => {
+  assert.deepEqual(
+    normalizeReturnRoutes(undefined).map(item => [item.carrier, item.route_type]),
+    [['telecom', '未知'], ['unicom', '未知'], ['mobile', '未知']],
+  )
+  assert.deepEqual(
+    normalizeReturnRoutes([
+      { carrier: 'telecom', route_type: 'Unknown' },
+      { carrier: 'unicom', route_type: '9929', region: '上海' },
+      { carrier: 'mobile', route_type: '回程未知' },
+    ]).map(item => [item.carrier, item.route_type, item.region]),
+    [['telecom', '未知', undefined], ['unicom', '9929', '上海'], ['mobile', '未知', undefined]],
+  )
 })
 test('quota uses controller counter without doubling single-direction traffic', () => {
   for (const traffic_stats_mode of ['both', 'upload', 'download', 'max']) {

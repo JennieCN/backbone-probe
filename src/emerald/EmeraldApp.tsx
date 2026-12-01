@@ -126,6 +126,20 @@ function uptimeText(seconds?: number): string {
   return days ? `${days}天 ${hours}小时` : `${hours}小时`
 }
 
+function formatLoadAvg(loadavg?: string): string | null {
+  const raw = loadavg?.trim()
+  if (!raw) return null
+  const nums: number[] = []
+  for (const token of raw.split(/[\s,]+/)) {
+    if (!token || token.includes('/')) break
+    const value = Number(token)
+    if (!Number.isFinite(value) || value < 0) break
+    nums.push(value)
+    if (nums.length === 3) break
+  }
+  return nums.length ? nums.map((value) => value.toFixed(2)).join(' / ') : null
+}
+
 function MetricValue({ value, className = '' }: { value: string; className?: string }) {
   const previous = useRef(value)
   const [updating, setUpdating] = useState(false)
@@ -354,7 +368,9 @@ const routeCarriers = [
 const premiumRoutes = new Set(['CN2GIA', 'CTGGIA', '9929', 'CMIN2', '163PP'])
 
 function displayRoute(route?: string): string {
-  const compact = (route || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '')
+  const trimmed = (route || '').trim()
+  if (!trimmed || /^unknown$/i.test(trimmed) || trimmed === '回程未知' || trimmed === '未知') return '未知'
+  const compact = trimmed.toUpperCase().replace(/[^A-Z0-9]/g, '')
   if (!compact || compact === 'UNKNOWN') return '未知'
   if (compact === 'CMIN') return 'CMI'
   return compact
@@ -401,7 +417,7 @@ function NodeCard({ server, index, open }: { server: EnrichedServer; index: numb
   const udpCount = connectionCount(server.udp_connections)
 
   const metrics = [
-    { key: 'cpu', label: 'CPU', value: cpu, detail: server.loadavg || `${server.cpu_cores || '—'} 核`, icon: <Cpu size={12} /> },
+    { key: 'cpu', label: 'CPU', value: cpu, detail: formatLoadAvg(server.loadavg) || `${server.cpu_cores || '—'} 核`, icon: <Cpu size={12} /> },
     { key: 'mem', label: '内存', value: memory, detail: `${bytes(server.mem_used)} / ${bytes(server.mem_total)}`, icon: <MemoryStick size={12} /> },
     { key: 'disk', label: '硬盘', value: disk, detail: `${bytes(server.disk_used)} / ${bytes(server.disk_total)}`, icon: <HardDrive size={12} /> },
     { key: 'traffic', label: '流量', value: traffic, detail: server.traffic_limit ? `${bytes(server.traffic_used)} / ${bytes(server.traffic_limit)}` : bytes(server.traffic_used), icon: <Gauge size={12} /> },
@@ -463,8 +479,9 @@ function NodeCard({ server, index, open }: { server: EnrichedServer; index: numb
           let routeType = displayRoute(route?.route_type)
           if (key === 'telecom' && server.telecom_paid_peer && routeType === '163') routeType = '163 PP'
           const premium = premiumRoutes.has(routeType.replace(/[^A-Z0-9]/g, ''))
+          const isUnknown = routeType === '未知'
           return (
-            <span className={`emerald-route-badge is-${key}${premium ? ' is-premium' : ''}${route ? '' : ' is-unknown'}`} key={key} title={route?.region ? `${label}回程 · ${route.region} · ${routeType}` : `${label}回程 · ${routeType}`}>
+            <span className={`emerald-route-badge is-${key}${premium ? ' is-premium' : ''}${isUnknown ? ' is-unknown' : ''}`} key={key} title={route?.region ? `${label}回程 · ${route.region} · ${routeType}` : `${label}回程 · ${routeType}`}>
               <small>{label}</small><strong>{routeType}</strong>
             </span>
           )
@@ -569,6 +586,28 @@ export default function EmeraldApp({ data, onThemeChange }: { data: ProbePayload
     return [...counts].sort((a, b) => b[1] - a[1])
   }, [servers])
 
+  const regionBarRef = useRef<HTMLDivElement>(null)
+  const [regionFade, setRegionFade] = useState({ left: false, right: false })
+  useEffect(() => {
+    const el = regionBarRef.current
+    if (!el) return
+    const update = () => {
+      const left = el.scrollLeft > 2
+      const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 2
+      setRegionFade((prev) => (prev.left === left && prev.right === right ? prev : { left, right }))
+    }
+    update()
+    el.addEventListener('scroll', update, { passive: true })
+    window.addEventListener('resize', update)
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(update) : null
+    observer?.observe(el)
+    return () => {
+      el.removeEventListener('scroll', update)
+      window.removeEventListener('resize', update)
+      observer?.disconnect()
+    }
+  }, [regionRows])
+
   const visible = useMemo(() => {
     const query = search.trim().toLowerCase()
     const filtered = servers.filter((server) => {
@@ -655,7 +694,13 @@ export default function EmeraldApp({ data, onThemeChange }: { data: ProbePayload
             <Overview servers={servers} />
             <ForwardOverview data={data} />
 
-            <div className="emerald-region-bar" aria-label="地区筛选">
+            <div
+              ref={regionBarRef}
+              className="emerald-region-bar"
+              aria-label="地区筛选"
+              data-fade-left={regionFade.left ? 'true' : undefined}
+              data-fade-right={regionFade.right ? 'true' : undefined}
+            >
               <button type="button" className={region === 'all' ? 'active' : ''} onClick={() => setRegion('all')}><Globe2 size={14} />全部 <b>{servers.length}</b></button>
               {regionRows.map(([code, count]) => <button type="button" key={code} className={region === code ? 'active' : ''} onClick={() => setRegion(code)}>{code !== 'UN' && <Twemoji>{flagFromCode(code)}</Twemoji>}<span>{code === 'UN' ? '未知' : code}</span><b>{count}</b></button>)}
             </div>

@@ -313,10 +313,12 @@ function buildRegions(servers: ProbeServer[]): PremiumProbeRegion[] {
   })
 }
 
-function displayReturnRoute(route: string): string {
-  return route.toUpperCase().replace(/[^A-Z0-9]/g, '') === 'CMIN'
+function displayReturnRoute(route?: string): string {
+  const trimmed = route?.trim() || ''
+  if (!trimmed || /^(unknown|回程未知)$/i.test(trimmed)) return '未知'
+  return trimmed.toUpperCase().replace(/[^A-Z0-9]/g, '') === 'CMIN'
     ? 'CMI'
-    : route
+    : trimmed
 }
 
 function summarizeSevenDayTraffic(servers: ProbeServer[]) {
@@ -1077,9 +1079,12 @@ function TrafficHotspots({ servers }: { servers: ProbeServer[] }) {
       <div className='premium-probe-hotspot-list'>
         {rows.map((row) => {
           const share = total > 0 ? (row.speed / total) * 100 : 0
+          const serverName = row.server.name || `#${row.index + 1}`
           return (
-            <div key={`${row.server.name || 'server'}-${row.index}`}>
-              <Twemoji>{row.server.name || `#${row.index + 1}`}</Twemoji>
+            <div key={`${row.server.name || 'server'}-${row.index}`} title={serverName}>
+              <span title={serverName}>
+                <Twemoji>{serverName}</Twemoji>
+              </span>
               <i>
                 <b style={{ width: `${share}%` }} />
               </i>
@@ -2483,6 +2488,7 @@ function PremiumServerCard({
     : undefined
   const code = serverRegionKey(server)
   const flag = countryFlag(code) || server.region || ''
+  const cardTitle = displayServerName(server.name, `#${index + 1}`, flag)
   const health = serverHealth(server)
   const dailyTraffic = premiumTrafficWindow(server.daily_traffic)
   const maxDailyTraffic = Math.max(
@@ -2513,9 +2519,9 @@ function PremiumServerCard({
       }}
     >
       <header>
-        <h3>
+        <h3 title={cardTitle}>
           <Twemoji>
-            {displayServerName(server.name, `#${index + 1}`, flag)}
+            {cardTitle}
           </Twemoji>
         </h3>
         {showHealthScore && (

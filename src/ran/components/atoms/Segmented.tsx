@@ -1,3 +1,5 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+
 interface Option {
   value: string
   label: string
@@ -19,11 +21,32 @@ export function Segmented({ options, value, onChange, size = 'md' }: Props) {
   const fontSize = size === 'sm' ? 9 : 10
   const padX = size === 'sm' ? 8 : 10
   const padY = size === 'sm' ? 3 : 4
+  const scrollerRef = useRef<HTMLDivElement>(null)
+  const [fadeRight, setFadeRight] = useState(false)
+
+  const syncFade = useCallback(() => {
+    const el = scrollerRef.current
+    if (!el) return
+    setFadeRight(el.scrollWidth - el.clientWidth - el.scrollLeft > 2)
+  }, [])
+
+  useEffect(() => {
+    syncFade()
+    const el = scrollerRef.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(syncFade)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [syncFade, options.length])
 
   return (
     <div
+      ref={scrollerRef}
+      onScroll={syncFade}
+      className={`ran-scroll-row${fadeRight ? ' ran-scroll-row--fade-right' : ''}`}
       style={{
         display: 'inline-flex',
+        flexWrap: 'nowrap',
         background: 'var(--bg-inset)',
         border: '1px solid var(--edge-engrave)',
         borderRadius: 4,
@@ -54,6 +77,8 @@ export function Segmented({ options, value, onChange, size = 'md' }: Props) {
                 : 'none',
               cursor: 'pointer',
               transition: 'background 120ms, color 120ms',
+              whiteSpace: 'nowrap',
+              flexShrink: 0,
             }}
           >
             {opt.label}

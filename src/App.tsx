@@ -734,7 +734,7 @@ function MiniReturnRoutes({ server }: { server: ProbeServer }) {
     <span className="mini-routes">
       {carriers.map((carrier) => {
         const route = byCarrier.get(carrier)!
-        const detectedRouteType = displayReturnRoute(route.route_type || 'Unknown')
+        const detectedRouteType = displayReturnRoute(route.route_type || '未知')
         const routeType = carrier === 'telecom' && server.telecom_paid_peer && detectedRouteType === '163' ? '163 PP' : detectedRouteType
         const premium = goldRoutes.has(routeType.toUpperCase().replace(/[^A-Z0-9]/g, ''))
         return (

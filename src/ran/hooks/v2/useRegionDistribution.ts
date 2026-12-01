@@ -11,6 +11,7 @@
 
 import { useMemo } from 'react'
 import type { KomariNode } from '@/types/komari'
+import { regionToLocalizedName } from '@/utils/region'
 
 export interface RegionSlice {
   /** Region name (e.g. "深圳", "香港", or "其他") */
@@ -56,7 +57,10 @@ export function useRegionDistribution(
 
     const buckets: Record<string, number> = {}
     for (const n of nodes) {
-      const key = (n.region ?? '').trim() || UNASSIGNED_NAME
+      const key =
+        regionToLocalizedName(n.region) ||
+        regionToLocalizedName(n.region_country) ||
+        UNASSIGNED_NAME
       buckets[key] = (buckets[key] ?? 0) + 1
     }
 

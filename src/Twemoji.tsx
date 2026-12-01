@@ -1,6 +1,8 @@
 import { memo, useMemo } from 'react'
 import twemoji from 'twemoji'
 
+const FLAG_EMOJI_RE = /^[\u{1F1E6}-\u{1F1FF}]{2}$/u
+
 export const Twemoji = memo(function Twemoji({
   children,
   className,
@@ -16,6 +18,11 @@ export const Twemoji = memo(function Twemoji({
       ext: '.svg',
       base: '/twemoji/',
     })
+    for (const img of element.querySelectorAll('img.emoji')) {
+      if (FLAG_EMOJI_RE.test(img.getAttribute('alt') || '')) {
+        img.classList.add('emoji-flag')
+      }
+    }
     return element.innerHTML
   }, [children])
   return <span className={className} dangerouslySetInnerHTML={{ __html: html }} />

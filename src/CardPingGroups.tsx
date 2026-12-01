@@ -3,7 +3,7 @@ import { ChevronDown, Clock, RotateCcw, Unplug } from 'lucide-react'
 import type { ProbeBucket, ProbePingSeries } from './types'
 import { useProbe } from './use-probe'
 import { pingTargetOptions, resolvePingGroups } from './ping-groups'
-import { LuminaHealthBars, luminaHeatColor } from './components/LuminaHealthBars'
+import { LuminaHealthBars } from './components/LuminaHealthBars'
 import { TrendDialog } from './deferred'
 import './card-ping-groups.css'
 
@@ -30,12 +30,19 @@ function barLevel(variant: Variant, kind: Mode, value: number, bucket?: ProbeBuc
   return variant === 'gm' ? value >= 200 ? 'bad' : value >= 100 ? 'warn' : 'good' : value >= 200 ? 'warn' : 'good'
 }
 
-function luminaValueColor(kind: Mode, value: number): string {
-  const root = document.documentElement
-  if (root.classList.contains('gold')) return '#f2d28b'
-  if (root.classList.contains('platinum')) return luminaHeatColor(kind, value)
-  const level = kind === 'latency' ? value < 60 ? 'success' : value < 120 ? 'warning' : 'error' : value < 1 ? 'success' : value < 5 ? 'warning' : 'error'
-  return `var(--status-${level})`
+function luminaValueColor(kind: Mode, value: number | undefined, available: boolean): string | undefined {
+  if (!available) return undefined
+  const valid = value !== undefined && Number.isFinite(value) && value >= 0
+  if (!valid) return kind === 'latency' ? 'var(--status-error)' : undefined
+  if (kind === 'latency') {
+    if (value < 180) return 'var(--status-success)'
+    if (value < 300) return 'var(--status-warning)'
+    return 'var(--status-error)'
+  }
+  if (value < 1) return 'var(--status-success)'
+  if (value < 5) return 'var(--lumina-health-fair, var(--status-warning))'
+  if (value < 20) return 'var(--status-warning)'
+  return 'var(--status-error)'
 }
 
 function Bars({ variant, kind, buckets }: { variant: Variant; kind: Mode; buckets: ProbeBucket[] }) {
@@ -155,7 +162,7 @@ export function CardPingGroups({ ping = [], serverIndex, serverName, variant, av
                     : <Unplug size={11} />}
                   丢包率
                 </span>}
-                <strong className={kind === 'loss' && valid && value > 0 ? 'warning' : undefined} style={variant === 'lumina' && valid ? { color: luminaValueColor(kind, value) } : undefined}>{text}</strong>
+                <strong className={variant !== 'lumina' && kind === 'loss' && valid && value > 0 ? 'warning' : undefined} style={variant === 'lumina' ? { color: luminaValueColor(kind, value, !!current) } : undefined}>{text}</strong>
               </div>
               <button type="button" className="card-ping-trend" disabled={!current}
                 aria-label={`${name} 第 ${index + 1} 组 ${group.target?.label || '未配置'} ${label}趋势`}

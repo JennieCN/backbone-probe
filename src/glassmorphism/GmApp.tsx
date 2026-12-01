@@ -138,7 +138,15 @@ function GmNodeCard({ server, index }: { server: EnrichedServer; index: number }
           }`
         : `${server.renewal_currency || 'CNY'} ${server.renewal_price} / ${CYCLE_LABELS[server.renewal_cycle || 'month'] || '月'}`
       : isPermanent(server) ? '永久' : null
-  const loadParts = (server.loadavg || '').split(/\s+/).map(Number).filter((v) => Number.isFinite(v))
+  const loadParts = (server.loadavg || '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map(Number)
+    .filter((v) => Number.isFinite(v))
+  const loadText = loadParts.length
+    ? [0, 1, 2].map((i) => (loadParts[i] ?? 0).toFixed(2)).join(', ')
+    : '—'
   // 周期流量（物理口径）
   let cycleUp = server.traffic_used_up
   let cycleDown = server.traffic_used_down
@@ -205,7 +213,7 @@ function GmNodeCard({ server, index }: { server: EnrichedServer; index: number }
                   <span className="tabular gm-metric-value">{cpuPct.toFixed(1)}%</span>
                 </div>
                 <div className="gm-meter"><i className={`gm-fill-${statusOf(cpuPct)}`} style={{ width: `${Math.min(100, cpuPct)}%` }} /></div>
-                <div className="gm-metric-sub">{loadParts.length ? `${loadParts[0] ?? 0}, ${loadParts[1] ?? 0}, ${loadParts[2] ?? 0}` : '—'}</div>
+                <div className="gm-metric-sub tabular">{loadText}</div>
               </div>
             )}
             {memPct !== undefined && (
@@ -299,7 +307,7 @@ function GmNodeCard({ server, index }: { server: EnrichedServer; index: number }
           ) : (
             (server.return_routes?.length ?? 0) > 0 && (
               <div className="gm-tags">
-                <span className="gm-tag">回程未知</span>
+                <span className="gm-tag">未知</span>
               </div>
             )
           )}
@@ -620,6 +628,7 @@ export default function GmApp({
               </button>
             )}
           </div>
+          <GmVisitorBar />
           <div className="gm-view-switch">
             <button
               type="button"
@@ -708,8 +717,6 @@ export default function GmApp({
           Theme by <strong>Glassmorphism</strong>
         </div>
       </footer>
-
-      <GmVisitorBar />
 
       {detailIndex !== null && servers[detailIndex] && (
         <ServerDetail

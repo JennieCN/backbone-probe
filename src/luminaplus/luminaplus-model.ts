@@ -1,4 +1,4 @@
-import type { ProbeServer } from '../types'
+import type { ProbeReturnRoute, ProbeServer } from '../types'
 import { CYCLE_DAYS, CYCLE_MONTHS, expiryTimestamp, isPermanent } from '../renewal.ts'
 import { globeCountryCode } from '../globe-regions.ts'
 
@@ -45,6 +45,27 @@ export function loadMetric(server: Pick<ProbeServer, 'loadavg' | 'cpu_cores'>) {
   const value = token && /^(?:\d+(?:\.\d*)?|\.\d+)$/.test(token) ? nonnegative(Number(token)) : undefined
   const cores = nonnegative(server.cpu_cores)
   return { value, percent: value !== undefined && cores !== undefined && cores > 0 ? value / cores * 100 : undefined }
+}
+
+/** Format raw /proc/loadavg (e.g. "0.00 0.00 0.00 1/90 495634") into 1/5/15-min averages only. */
+export function formatLoadAverage(loadavg?: string): string {
+  const trimmed = loadavg?.trim()
+  if (!trimmed) return '负载未上报'
+  const parts = trimmed.split(/\s+/).slice(0, 3).filter(token => /^(?:\d+(?:\.\d*)?|\.\d+)$/.test(token))
+  return parts.length > 0 ? parts.join(' / ') : trimmed
+}
+
+const ROUTE_CARRIERS = ['telecom', 'unicom', 'mobile'] as const
+
+/** Ensure missing or "Unknown" carrier return-route types consistently render as "未知". */
+export function normalizeReturnRoutes(routes?: ProbeReturnRoute[]): ProbeReturnRoute[] {
+  const byCarrier = new Map((routes || []).map(route => [route.carrier, route]))
+  return ROUTE_CARRIERS.map(carrier => {
+    const existing = byCarrier.get(carrier)
+    const raw = existing?.route_type?.trim() || ''
+    const routeType = !raw || /^(unknown|回程未知)$/i.test(raw) ? '未知' : raw
+    return existing ? { ...existing, carrier, route_type: routeType } : { carrier, route_type: routeType }
+  })
 }
 
 /** Use the billed counter from the controller. Never re-add or double one-way traffic. */

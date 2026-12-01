@@ -17,6 +17,8 @@ import { Etch } from '@/components/atoms/Etch'
 import { SerialPlate } from '@/components/atoms/SerialPlate'
 import { contentFs } from '@/utils/fontScale'
 import { useIsMobile } from '@/hooks/useMediaQuery'
+import { useElementWidth } from '@/hooks/useElementWidth'
+import { regionToLocalizedName } from '@/utils/region'
 
 interface Props {
   slices: RegionSlice[]
@@ -35,10 +37,13 @@ export function RegionDistributionDonut({
   size = 120,
 }: Props) {
   const isMobile = useIsMobile()
+  const [bodyRef, bodyWidth] = useElementWidth<HTMLDivElement>(260)
+  const stacked = isMobile || bodyWidth < 310
+  const donutSize = stacked && !isMobile ? Math.min(size, 108) : size
   const total = slices.reduce((s, x) => s + x.count, 0)
 
   const thickness = 14
-  const r = (size - thickness) / 2
+  const r = (donutSize - thickness) / 2
   const c = 2 * Math.PI * r
 
   // Pre-compute dash offsets so slices butt against each other in order.
@@ -65,20 +70,21 @@ export function RegionDistributionDonut({
       </div>
 
       <div
+        ref={bodyRef}
         style={{
           display: 'flex',
-          flexDirection: isMobile ? 'column' : 'row',
+          flexDirection: stacked ? 'column' : 'row',
           alignItems: 'center',
-          gap: isMobile ? 12 : 18,
+          gap: stacked ? 12 : 16,
         }}
       >
         {/* Donut */}
-        <div style={{ position: 'relative', width: size, height: size, flexShrink: 0 }}>
-          <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
+        <div style={{ position: 'relative', width: donutSize, height: donutSize, flexShrink: 0 }}>
+          <svg width={donutSize} height={donutSize} viewBox={`0 0 ${donutSize} ${donutSize}`}>
             {/* Track */}
             <circle
-              cx={size / 2}
-              cy={size / 2}
+              cx={donutSize / 2}
+              cy={donutSize / 2}
               r={r}
               fill="none"
               stroke="var(--bg-inset)"
@@ -88,15 +94,15 @@ export function RegionDistributionDonut({
             {segments.map((seg, i) => (
               <circle
                 key={seg.name + i}
-                cx={size / 2}
-                cy={size / 2}
+                cx={donutSize / 2}
+                cy={donutSize / 2}
                 r={r}
                 fill="none"
                 stroke={seg.color}
                 strokeWidth={thickness}
                 strokeDasharray={`${seg.length} ${c - seg.length}`}
                 strokeDashoffset={seg.offset}
-                transform={`rotate(-90 ${size / 2} ${size / 2})`}
+                transform={`rotate(-90 ${donutSize / 2} ${donutSize / 2})`}
               />
             ))}
           </svg>
@@ -116,7 +122,7 @@ export function RegionDistributionDonut({
               style={{
                 fontFamily: 'var(--font-mono)',
                 fontVariantNumeric: 'tabular-nums',
-                fontSize: contentFs(28),
+                fontSize: contentFs(donutSize < 114 ? 24 : 28),
                 fontWeight: 500,
                 color: 'var(--fg-0)',
                 letterSpacing: '-0.02em',
@@ -146,63 +152,71 @@ export function RegionDistributionDonut({
             flexDirection: 'column',
             gap: 5,
             minWidth: 0,
-            width: isMobile ? '100%' : 'auto',
+            width: stacked ? '100%' : 'auto',
           }}
         >
-          {segments.map((seg) => (
-            <div
-              key={seg.name}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 8,
-                fontFamily: 'var(--font-mono)',
-                fontSize: contentFs(11),
-              }}
-            >
-              <span
+          {segments.map((seg) => {
+            const displayName = regionToLocalizedName(seg.name) ?? seg.name
+            return (
+              <div
+                key={seg.name}
                 style={{
-                  width: 9,
-                  height: 9,
-                  background: seg.color,
-                  borderRadius: 1,
-                  flexShrink: 0,
-                }}
-              />
-              <span
-                style={{
-                  flex: 1,
-                  color: 'var(--fg-1)',
-                  whiteSpace: 'nowrap',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  fontFamily: 'var(--font-mono)',
+                  fontSize: contentFs(11),
                 }}
               >
-                {seg.name}
-              </span>
-              <span
-                style={{
-                  color: 'var(--fg-0)',
-                  fontWeight: 500,
-                  fontVariantNumeric: 'tabular-nums',
-                  minWidth: 22,
-                  textAlign: 'right',
-                }}
-              >
-                {seg.count}
-              </span>
-              <span
-                style={{
-                  color: 'var(--fg-3)',
-                  fontSize: contentFs(10),
-                  minWidth: 48,
-                  textAlign: 'right',
-                }}
-              >
-                ({(seg.ratio * 100).toFixed(1)}%)
-              </span>
-            </div>
-          ))}
+                <span
+                  style={{
+                    width: 9,
+                    height: 9,
+                    background: seg.color,
+                    borderRadius: 1,
+                    flexShrink: 0,
+                  }}
+                />
+                <span
+                  style={{
+                    flex: 1,
+                    minWidth: 0,
+                    color: 'var(--fg-1)',
+                    fontFamily: 'var(--font-sans)',
+                    whiteSpace: 'normal',
+                    wordBreak: 'keep-all',
+                    lineHeight: 1.3,
+                  }}
+                  title={displayName}
+                >
+                  {displayName}
+                </span>
+                <span
+                  style={{
+                    color: 'var(--fg-0)',
+                    fontWeight: 500,
+                    fontVariantNumeric: 'tabular-nums',
+                    minWidth: 20,
+                    textAlign: 'right',
+                    flexShrink: 0,
+                  }}
+                >
+                  {seg.count}
+                </span>
+                <span
+                  style={{
+                    color: 'var(--fg-3)',
+                    fontSize: contentFs(10),
+                    minWidth: 46,
+                    textAlign: 'right',
+                    flexShrink: 0,
+                  }}
+                >
+                  ({(seg.ratio * 100).toFixed(1)}%)
+                </span>
+              </div>
+            )
+          })}
           {slices.length === 0 && (
             <div
               style={{

@@ -505,16 +505,16 @@ export default function BackboneApp({
           <span>
             <b>{graph.realStationCount - offlineCount}</b>/{graph.realStationCount} ON
           </span>
-          <span className="bb-ops-div">·</span>
-          <span>CPU {avgCpuPct}%</span>
-          <span className="bb-ops-div">·</span>
-          <span className="bb-ops-flow">
+          <span className="bb-ops-div bb-ops-cpu-part">·</span>
+          <span className="bb-ops-cpu-part">CPU {avgCpuPct}%</span>
+          <span className="bb-ops-div bb-ops-flow-part">·</span>
+          <span className="bb-ops-flow bb-ops-flow-part">
             ↓{formatSpeedCompact(graph.totalDownSpeed)} ↑{formatSpeedCompact(graph.totalUpSpeed)}
           </span>
           {clockText && (
             <>
-              <span className="bb-ops-div">·</span>
-              <span className="bb-ops-clock">UTC+8 {clockText}</span>
+              <span className="bb-ops-div bb-ops-clock-part">·</span>
+              <span className="bb-ops-clock bb-ops-clock-part">UTC+8 {clockText}</span>
             </>
           )}
         </div>
@@ -1147,7 +1147,7 @@ export default function BackboneApp({
                             style={{ '--chip-color': c.color } as React.CSSProperties}
                           >
                             <em>{c.shortPrefix}</em>
-                            <b>{c.routeType}</b>
+                            <b>{/^(unknown|回程未知)$/i.test(c.routeType.trim()) ? '未知' : c.routeType}</b>
                           </span>
                         ))}
                       </div>
@@ -1435,7 +1435,7 @@ function StationActionCard({
               style={{ '--chip-color': c.color } as React.CSSProperties}
             >
               <em>{c.shortPrefix}</em>
-              <b>{c.routeType}</b>
+              <b>{/^(unknown|回程未知)$/i.test(c.routeType.trim()) ? '未知' : c.routeType}</b>
             </span>
           ))}
         </div>
@@ -1574,7 +1574,7 @@ function HubClusterCard({
                               style={{ '--chip-color': c.color } as React.CSSProperties}
                             >
                               <em>{c.shortPrefix}</em>
-                              <b>{c.routeType}</b>
+                              <b>{/^(unknown|回程未知)$/i.test(c.routeType.trim()) ? '未知' : c.routeType}</b>
                             </span>
                           ))}
                         </div>

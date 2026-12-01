@@ -43,6 +43,13 @@ export function osShortName(os?: string): string {
   return value.split(/[\s/]+/)[0] || value
 }
 
+/** 回程类型归一化：缺失 / Unknown / 回程未知 统一显示为「未知」，CMIN 简写为 CMI */
+export function normalizeReturnRouteType(raw?: string): string {
+  const value = (raw || '').trim()
+  if (!value || /^unknown$/i.test(value) || value === '回程未知' || value === '未知') return '未知'
+  return value.toUpperCase().replace(/[^A-Z0-9]/g, '') === 'CMIN' ? 'CMI' : value
+}
+
 /** 分组标签：按地区分，台数多的在前；「全部」永远第一个 */
 export function regionTabs(servers: ProbeServer[]): Array<{ key: string; label: string; count: number }> {
   const counts = new Map<string, { label: string; count: number }>()

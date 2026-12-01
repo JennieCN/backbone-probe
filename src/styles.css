@@ -1078,8 +1078,13 @@ button.net-box:hover {
   .category-bar {
     flex-wrap: nowrap;
     overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+    padding-right: 28px;
     padding-bottom: 8px;
     scrollbar-width: none;
+    -webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 28px), transparent 100%);
+    mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 28px), transparent 100%);
   }
   .category-bar::-webkit-scrollbar {
     display: none;
@@ -1282,6 +1287,9 @@ button.net-box:hover {
   height: 1em;
   margin: 0 0.12em;
   vertical-align: -0.1em;
+}
+.emoji.emoji-flag {
+  filter: drop-shadow(0 0 0.65px rgba(15, 23, 42, 0.52)) drop-shadow(0 0.5px 1px rgba(15, 23, 42, 0.14));
 }
 .status {
   flex-shrink: 0;
@@ -2220,6 +2228,30 @@ footer a:hover {
   background-size: 72px 72px;
   background-attachment: fixed;
 }
+:root.dark.theme-anime {
+  --primary: #a78bfa;
+  --surface: #161a31;
+  --border: #32305a;
+  --muted: #a8acc8;
+  --page-bg: #0b0d19;
+  --shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+  background: var(--page-bg);
+}
+:root.dark.theme-anime .app-shell {
+  background-color: #0b0d19;
+  background-image: repeating-conic-gradient(#12162b 0% 25%, #0c0f1e 0% 50%);
+  background-size: 72px 72px;
+  background-attachment: scroll;
+}
+:root.dark.theme-anime .speed,
+:root.dark.theme-anime .ping-grid,
+:root.dark.theme-anime .return-route-badges,
+:root.dark.theme-anime .anime-route-badges,
+:root.dark.theme-anime .server-meta,
+:root.dark.theme-anime .server-table td,
+:root.dark.theme-anime .leaderboard-tabs button {
+  border-color: rgba(167, 139, 250, 0.22);
+}
 :root.theme-anime .server-card::after,
 :root.theme-anime .modal::after {
   content: '';
@@ -2978,6 +3010,7 @@ footer a:hover {
   border: 19px solid transparent;
   border-image: url('/anime-lace.svg') 30 round;
 }
+:root.theme-anime .probe-toolbar .category-bar,
 :root.theme-anime .probe-toolbar .filters {
   position: relative;
   z-index: 1;
@@ -3815,9 +3848,14 @@ footer a:hover {
   --progress-network: linear-gradient(90deg, #b87b1e, #e3bd63);
   --progress-load: linear-gradient(90deg, #b87b1e, #e3bd63);
   --progress-bg: rgba(242, 234, 219, 0.14);
-  --status-success: #57ab5a;
-  --status-warning: #daaa3f;
-  --status-error: #ef5b64;
+  --status-success: #4cc38a;
+  --status-warning: #f59e0b;
+  --status-error: #f87171;
+  --lumina-health-good: #4cc38a;
+  --lumina-health-fair: #a3e635;
+  --lumina-health-warning: #f59e0b;
+  --lumina-health-poor: #fb923c;
+  --lumina-health-bad: #ef4444;
   --traffic-up: #f2d28b;
   --traffic-down: #d8b46a;
   /* 黑金: 剩余流量分段条金色渐变(替代绿→黄→红热力) */
@@ -3936,9 +3974,14 @@ footer a:hover {
   --progress-network: linear-gradient(90deg, #b87b1e, #e3bd63);
   --progress-load: linear-gradient(90deg, #b87b1e, #e3bd63);
   --progress-bg: rgba(166, 124, 46, 0.14);
-  --status-success: #2f7d3c;
-  --status-warning: #a87c22;
-  --status-error: #c0342c;
+  --status-success: #16a34a;
+  --status-warning: #d97706;
+  --status-error: #dc2626;
+  --lumina-health-good: #22c55e;
+  --lumina-health-fair: #84cc16;
+  --lumina-health-warning: #eab308;
+  --lumina-health-poor: #f97316;
+  --lumina-health-bad: #ef4444;
   /* 今日流量/速率数值: 白金下加深(亮金 #f2d28b/#d8b46a 浅底太淡, 2026-08-15) */
   --traffic-up: #c9962b;
   --traffic-down: #a87c22;
@@ -4584,21 +4627,21 @@ footer a:hover {
 }
 .anime-route-chip {
   min-width: 0;
-  min-height: 24px;
+  min-height: 26px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  padding: 2px 8px;
+  gap: 5px;
+  padding: 3px 8px;
   border: 1px solid var(--border, #d8c9fa);
   border-radius: 0;
-  background: color-mix(in srgb, var(--primary) 6%, var(--surface));
+  background: color-mix(in srgb, var(--primary) 8%, var(--surface));
   white-space: nowrap;
   overflow: hidden;
 }
 .anime-route-chip small {
-  color: color-mix(in srgb, var(--primary) 85%, #000);
-  font-size: 10px;
+  color: #6d28d9;
+  font-size: 11px;
   font-weight: 600;
   line-height: 1.2;
 }
@@ -4607,16 +4650,36 @@ footer a:hover {
   overflow: hidden;
   text-overflow: ellipsis;
   color: var(--foreground);
-  font-size: 10px;
-  font-weight: 600;
+  font-size: 11.5px;
+  font-weight: 700;
   line-height: 1.2;
 }
 .anime-route-chip.gold {
-  border-color: color-mix(in srgb, #d6a514 45%, var(--border));
-  background: color-mix(in srgb, #d6a514 8%, var(--surface));
+  border-color: color-mix(in srgb, #d6a514 55%, var(--border));
+  background: color-mix(in srgb, #d6a514 11%, var(--surface));
 }
 .anime-route-chip.gold strong {
-  color: #a16207;
+  color: #92400e;
+}
+:root.dark.theme-anime .anime-route-chip {
+  border-color: rgba(167, 139, 250, 0.45);
+  background: rgba(139, 92, 246, 0.16);
+}
+:root.dark.theme-anime .anime-route-chip small {
+  color: #d8cbff;
+}
+:root.dark.theme-anime .anime-route-chip strong {
+  color: #f8fafc;
+}
+:root.dark.theme-anime .anime-route-chip.gold {
+  border-color: rgba(250, 204, 21, 0.55);
+  background: rgba(250, 204, 21, 0.15);
+}
+:root.dark.theme-anime .anime-route-chip.gold small {
+  color: #fde68a;
+}
+:root.dark.theme-anime .anime-route-chip.gold strong {
+  color: #fcd34d;
 }
 .lumina-footer-stat {
   display: inline-flex;
@@ -4654,6 +4717,26 @@ footer a:hover {
   :root.theme-lumina .lumina-card {
     padding: 13px 13px 11px;
     gap: 12px;
+  }
+}
+@media (max-width: 480px) {
+  :root.theme-lumina .lumina-quota-head {
+    flex-wrap: wrap;
+    gap: 4px 8px;
+  }
+  :root.theme-lumina .lumina-quota-label {
+    flex-wrap: wrap;
+    flex: 1 1 auto;
+    row-gap: 4px;
+  }
+  :root.theme-lumina .lumina-quota-label strong {
+    overflow: visible;
+    text-overflow: clip;
+    flex-shrink: 0;
+  }
+  :root.theme-lumina .lumina-quota-usage {
+    margin-left: auto;
+    font-size: 11px;
   }
 }
 
@@ -4873,12 +4956,13 @@ footer a:hover {
   background: var(--lumina-active-gradient-hover);
 }
 
+/* 黑金/白金在线徽章保持语义绿（不染金），仅略提边框/底色对比 */
 :root.theme-lumina.gold .lumina-state.online,
 :root.theme-lumina.platinum .lumina-state.online {
-  color: #171107;
-  border-color: rgba(168, 124, 34, 0.68);
-  background: var(--lumina-active-gradient);
-  box-shadow: 0 1px 0 rgba(255, 241, 185, 0.42) inset;
+  color: var(--status-success);
+  border-color: color-mix(in srgb, var(--status-success) 48%, transparent);
+  background: color-mix(in srgb, var(--status-success) 12%, transparent);
+  box-shadow: none;
 }
 
 /* 黑金与白金的实时速度、资源占用和周期流量统一为金色渐变。 */
@@ -5649,10 +5733,28 @@ footer a:hover {
 /* 深色下 --primary 是亮蓝，实心选中态的文字改深色才看得清 */
 :root.dark.theme-glass .topbar button.active,
 :root.dark.theme-glass .ranges button.active,
-:root.dark.theme-glass .filters button.active:not(.warning):not(.danger),
+:root.dark.theme-glass .filters > button.active:not(.warning):not(.danger),
 :root.dark.theme-glass .leaderboard-tabs button.active,
-:root.dark.theme-glass .trend-mode-switch button.active {
+:root.dark.theme-glass .trend-mode-switch button.active,
+:root.dark.theme-glass .category-pill.active {
   color: #06111c;
+}
+:root.dark.theme-glass .category-pill.active .filter-count {
+  color: #06111c;
+  background: rgba(6, 17, 28, 0.16);
+}
+/* 深色玻璃分段筛选（全部 / 标准）：不用暗灰底+深色字，改用亮蓝玻璃高亮态与浅色字 */
+:root.dark.theme-glass .filters .filter-seg > button.active {
+  color: #f8fbff;
+  background: color-mix(in srgb, var(--primary) 32%, rgba(255, 255, 255, 0.12));
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--primary) 68%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 2px 8px rgba(76, 184, 245, 0.24);
+}
+:root.dark.theme-glass .filters .filter-seg > button.active .filter-count:not(.bad):not(.warn) {
+  color: rgba(248, 251, 255, 0.88);
+  opacity: 1;
 }
 :root.theme-glass .meter {
   background: var(--g-ring);
@@ -5863,6 +5965,16 @@ footer a:hover {
   color: var(--foreground);
   background: var(--surface);
   box-shadow: 0 1px 3px rgb(42 33 48 / 0.12);
+}
+/* Meow 深色 --primary 为浅樱粉 #f7b6cb，选中分类胶囊改用深梅紫字与深色计数徽章 */
+:root.dark.theme-meow .category-pill.active {
+  color: #2a1824;
+  border-color: var(--primary);
+  background: var(--primary);
+}
+:root.dark.theme-meow .category-pill.active .filter-count {
+  color: #2a1824;
+  background: rgba(42, 24, 36, 0.16);
 }
 :root.theme-meow .meter {
   background: var(--meow-card2);

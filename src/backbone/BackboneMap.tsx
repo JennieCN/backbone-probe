@@ -1712,7 +1712,7 @@ export function BackboneMap({
                 {hoverTooltip.isCut
                   ? '已模拟切断 · 点击恢复或设为端节点'
                   : hoverTooltip.station.online
-                    ? `${hoverTooltip.station.cityZh}${hoverTooltip.station.pingMs ? ` · ${hoverTooltip.station.pingMs} ms` : ''}${hoverTooltip.station.returnRouteSummary ? ` · ${hoverTooltip.station.returnRouteSummary}` : ''}`
+                    ? `${hoverTooltip.station.cityZh}${hoverTooltip.station.pingMs ? ` · ${hoverTooltip.station.pingMs} ms` : ''}${hoverTooltip.station.returnRouteSummary ? ` · ${hoverTooltip.station.returnRouteSummary.replace(/\bunknown\b|回程未知/gi, '未知')}` : ''}`
                     : '真实离线'}
               </div>
             </>

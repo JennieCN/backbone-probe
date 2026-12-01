@@ -490,7 +490,8 @@ function buildCarrierHints(carrierKey: 'CT' | 'CU' | 'CM', graph: BackboneGraph)
   }
   const getRouteLabel = (st: BackboneStation): string => {
     const hit = (st.server?.return_routes || []).find((r) => r.carrier === carrierField)
-    if (hit?.route_type) return hit.route_type
+    const raw = hit?.route_type?.trim()
+    if (raw) return /^(unknown|回程未知)$/i.test(raw) ? '未知' : raw
     const p = resolveStationCarrier(st)
     return p.shortTag
   }

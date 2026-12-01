@@ -18,6 +18,8 @@
 :root.theme-sweet { --connection-tcp: #c9437f; --connection-udp: #8c6fdc; }
 :root.theme-sweet:is(.dark, .gold) { --connection-tcp: #ff9acb; --connection-udp: #c3b1ff; }
 :root.theme-lumina { --connection-tcp: var(--traffic-up); --connection-udp: var(--traffic-down); }
+:root.theme-lumina.gold { --connection-tcp: #60a5fa; --connection-udp: #f0c45e; }
+:root.theme-lumina.platinum { --connection-tcp: #2563eb; --connection-udp: #b87b1e; }
 :root.theme-luminaplus { --connection-tcp: var(--lp-green); --connection-udp: var(--lp-blue); }
 :root.theme-lite { --connection-tcp: var(--mini-green); --connection-udp: var(--mini-blue); }
 :root.theme-emerald { --connection-tcp: var(--em-accent); --connection-udp: var(--em-accent-2); }

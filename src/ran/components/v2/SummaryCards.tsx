@@ -24,7 +24,7 @@ function EmptySpark({ color = 'var(--fg-3)' }: { color?: string }) {
   return (
     <div
       style={{
-        width: 90,
+        minWidth: 52,
         height: 36,
         display: 'flex',
         flexDirection: 'column',
@@ -141,12 +141,22 @@ export function ActiveAlertsCard({
       valueColor={valueColor}
       visual={<AlertVolumeBars series={series} />}
       subline={
-        <span>
-          <span style={{ color: 'var(--signal-bad)' }}>
+        <span
+          style={{
+            display: 'inline-flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            columnGap: 4,
+            rowGap: 2,
+          }}
+        >
+          <span style={{ color: 'var(--signal-bad)', whiteSpace: 'nowrap' }}>
             {summary.counts.critical} Critical
           </span>
-          {' · '}
-          <span style={{ color: 'var(--signal-warn)' }}>
+          <span aria-hidden style={{ opacity: 0.6, fontFamily: 'var(--font-sans)' }}>
+            ·
+          </span>
+          <span style={{ color: 'var(--signal-warn)', whiteSpace: 'nowrap' }}>
             {summary.counts.warning} Warning
           </span>
         </span>

@@ -53,10 +53,11 @@
 
 :root.theme-premium .premium-probe-watermarks {
   position: fixed;
-  z-index: 18;
+  z-index: 0;
   inset: 0;
   content: '';
   pointer-events: none;
+  opacity: 0.25;
   background: url('/images/premium-pro-marks.svg') 24px 18px / 520px 360px repeat;
 }
 
@@ -518,6 +519,8 @@
 }
 
 .premium-probe-page > main {
+  position: relative;
+  z-index: 1;
   width: min(100%, 1680px);
   margin: 0 auto;
   padding: 1.25rem 1.5rem 2.5rem;
@@ -723,14 +726,18 @@
 
 .premium-probe-speed-heading span,
 .premium-probe-overview-chart-heading span {
+  flex-shrink: 0;
   color: #918977;
   font-size: 0.72rem;
+  white-space: nowrap;
+  word-break: keep-all;
 }
 
 .premium-probe-speed-heading strong {
   color: #ecd28f;
   font-size: clamp(1.25rem, 1.8vw, 1.8rem);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .premium-probe-overview-chart-heading strong {
@@ -836,11 +843,11 @@
 .premium-probe-hotspot-list > div {
   display: grid;
   min-width: 0;
-  grid-template-columns: minmax(3.8rem, 0.75fr) minmax(2.5rem, 1.25fr) 1.75rem;
-  gap: 0.4rem;
+  grid-template-columns: minmax(8.5rem, 1.75fr) minmax(2.2rem, 0.55fr) 1.95rem;
+  gap: 0.45rem;
   align-items: center;
   color: #9c9484;
-  font-size: 0.58rem;
+  font-size: 0.62rem;
 }
 
 .premium-probe-hotspot-list > div > span {
@@ -2866,6 +2873,8 @@
 
 /* 四栏：左侧 Jiwo Probe 署名 | 居中的许可证勋章 + 动画开关 | 右侧主控署名。两侧等宽，勋章仍落在页面正中 */
 .premium-probe-footer {
+  position: relative;
+  z-index: 1;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto minmax(0, 1fr);
   align-items: center;
@@ -3319,6 +3328,10 @@
     justify-content: flex-start;
     overflow-x: auto;
     scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    padding-right: 22px;
+    -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 22px), transparent);
+    mask-image: linear-gradient(90deg, #000 calc(100% - 22px), transparent);
   }
   .premium-probe-footer-badges::-webkit-scrollbar {
     display: none;
@@ -3350,9 +3363,51 @@
     width: 100%;
     min-width: 0;
   }
-  .premium-probe-kpis,
-  .premium-probe-network-grid {
+  .premium-probe-kpis {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .premium-probe-network-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .premium-probe-network-grid > :nth-child(odd) {
+    border-right: 0;
+  }
+  .premium-probe-network-grid > * {
+    border-bottom: 1px solid rgba(216, 180, 106, 0.16);
+  }
+  .premium-probe-network-grid > :last-child {
+    border-bottom: 0;
+  }
+  .premium-probe-speed-snapshot,
+  .premium-probe-overview-chart-card {
+    padding: 0.72rem 0.55rem 0.65rem;
+  }
+  .premium-probe-overview-chart-heading strong {
+    font-size: 0.76rem;
+  }
+  .premium-probe-hotspot-list > div {
+    grid-template-columns: minmax(8.5rem, 1.8fr) minmax(2.5rem, 0.7fr) 2.1rem;
+    font-size: 0.68rem;
+  }
+  .premium-probe-hotspot-list strong {
+    font-size: 0.68rem;
+  }
+  .premium-probe-server-card > header {
+    flex-wrap: wrap;
+    row-gap: 0.45rem;
+    column-gap: 0.45rem;
+  }
+  .premium-probe-server-card h3 {
+    flex: 1 0 100%;
+    font-size: 0.98rem;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .premium-probe-health-score {
+    margin-left: 0;
+  }
+  .premium-probe-server-status {
+    margin-left: auto;
   }
   .premium-probe-map-content {
     grid-template-columns: minmax(0, 1fr);
@@ -3362,7 +3417,21 @@
     border-left: 0;
   }
   .premium-probe-server-footer {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+  }
+  .premium-probe-server-footer strong {
+    font-size: 0.72rem;
+  }
+  .premium-probe-card-traffic {
+    grid-template-columns: minmax(0, 1.48fr) minmax(0, 0.52fr) !important;
+    column-gap: 0.35rem !important;
+  }
+  .premium-probe-card-latency {
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr) !important;
+    column-gap: 0.35rem !important;
+  }
+  .premium-probe-card-traffic > i {
+    gap: 1px;
   }
   .premium-probe-insights,
   .premium-probe-insights.has-2-primary,
@@ -3412,8 +3481,43 @@
     grid-template-columns: minmax(0, 1fr);
     row-gap: 0.75rem;
   }
+  .premium-probe-filters {
+    row-gap: 0.4rem;
+  }
+  .premium-probe-filters button {
+    flex: 1 1 0;
+    min-width: 0;
+    white-space: nowrap;
+  }
   .premium-probe-filters label {
+    flex-basis: 100%;
+    width: 100%;
     margin-left: 0;
+  }
+  .premium-probe-forward-chaintabs,
+  .premium-probe-forward-grouptabs,
+  .premium-probe-network-ranges,
+  .premium-probe-target-toolbar > div {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    padding-right: 22px;
+    -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 22px), transparent);
+    mask-image: linear-gradient(90deg, #000 calc(100% - 22px), transparent);
+  }
+  .premium-probe-forward-chaintabs::-webkit-scrollbar,
+  .premium-probe-forward-grouptabs::-webkit-scrollbar,
+  .premium-probe-network-ranges::-webkit-scrollbar,
+  .premium-probe-target-toolbar > div::-webkit-scrollbar {
+    display: none;
+  }
+  .premium-probe-forward-chaintabs button,
+  .premium-probe-forward-grouptabs button,
+  .premium-probe-network-ranges button,
+  .premium-probe-target-toolbar > div button {
+    flex: 0 0 auto;
+    white-space: nowrap;
   }
 }
 
@@ -3480,7 +3584,7 @@
    由 premium-probe-watermark-toggle 按钮开关, localStorage premium-probe-watermark)
    marks 图本身金描边 #d7a63d 组透明度 .15, 与主控一致 */
 :root.theme-premium.platinum .premium-probe-watermarks {
-  opacity: 1;
+  opacity: 0.35;
   background-image:
     url('/images/premium-pro-marks.svg'),
     radial-gradient(circle at 18% 8%, rgba(168, 124, 34, 0.09), transparent 384px),
@@ -3489,6 +3593,9 @@
   background-repeat: repeat, no-repeat, no-repeat, no-repeat;
   background-size: 520px 360px, auto, auto, auto;
   background-position: 24px 18px, 0 0, 0 0, 0 0;
+}
+:root.theme-premium.platinum .premium-probe-page img.emoji {
+  filter: drop-shadow(0 0 0.75px rgba(70, 48, 10, 0.48));
 }
 /* ---- 表面色 ---- */
 :root.theme-premium.platinum .premium-probe-topbar {

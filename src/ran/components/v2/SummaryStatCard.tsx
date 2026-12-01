@@ -70,56 +70,55 @@ export function SummaryStatCard({
       <div
         style={{
           display: 'flex',
-          alignItems: 'flex-start',
+          alignItems: 'center',
           justifyContent: 'space-between',
-          gap: 12,
+          gap: 8,
           minHeight: 38,
         }}
       >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
-          <div style={{ display: 'flex', alignItems: 'baseline', gap: 4 }}>
+        <div style={{ display: 'flex', alignItems: 'baseline', gap: 4, minWidth: 0 }}>
+          <span
+            style={{
+              fontFamily: 'var(--font-mono)',
+              fontVariantNumeric: 'tabular-nums',
+              fontSize: contentFs(30),
+              fontWeight: 500,
+              color: valueColor ?? 'var(--fg-0)',
+              letterSpacing: '-0.02em',
+              lineHeight: 1,
+            }}
+          >
+            {value}
+          </span>
+          {unit && (
             <span
               style={{
                 fontFamily: 'var(--font-mono)',
-                fontVariantNumeric: 'tabular-nums',
-                fontSize: contentFs(30),
-                fontWeight: 500,
-                color: valueColor ?? 'var(--fg-0)',
-                letterSpacing: '-0.02em',
-                lineHeight: 1,
+                fontSize: contentFs(12),
+                color: 'var(--fg-2)',
               }}
             >
-              {value}
+              {unit}
             </span>
-            {unit && (
-              <span
-                style={{
-                  fontFamily: 'var(--font-mono)',
-                  fontSize: contentFs(12),
-                  color: 'var(--fg-2)',
-                }}
-              >
-                {unit}
-              </span>
-            )}
-          </div>
-          {subline && (
-            <div
-              style={{
-                fontFamily: 'var(--font-mono)',
-                fontSize: contentFs(10),
-                color: 'var(--fg-3)',
-                letterSpacing: '0.04em',
-                marginTop: 2,
-              }}
-            >
-              {subline}
-            </div>
           )}
         </div>
 
         {visual && <div style={{ flexShrink: 0 }}>{visual}</div>}
       </div>
+
+      {subline && (
+        <div
+          style={{
+            fontFamily: 'var(--font-mono)',
+            fontSize: contentFs(10),
+            color: 'var(--fg-3)',
+            letterSpacing: '0.04em',
+            marginTop: -2,
+          }}
+        >
+          {subline}
+        </div>
+      )}
 
       {footer && (
         <div
