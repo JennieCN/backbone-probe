@@ -25,6 +25,12 @@ import {
   type LiveVisitorTelemetry,
   type VisitorRouteAnalysis,
 } from './visitor-trace'
+import {
+  BACKBONE_ZOOM_MAX,
+  clampBackboneZoom,
+  globeDistanceForZoom,
+  wheelZoomFactor,
+} from './zoom-math'
 
 export type BackboneGlobeLens = 'routing' | 'visitor' | 'heatmap'
 
@@ -898,7 +904,10 @@ export function BackboneGlobe3D({
     camStateRef.current.velLon = 0
     camStateRef.current.velLat = 0
     if (focusTarget.zoom !== undefined) {
-      camStateRef.current.targetZoom = focusTarget.zoom
+      const clamped = clampBackboneZoom(focusTarget.zoom, BACKBONE_ZOOM_MAX)
+      camStateRef.current.targetZoom = clamped
+      lastReportedZoomRef.current = Math.round(clamped * 100) / 100
+      onZoomChangeRef.current(lastReportedZoomRef.current)
     }
   }, [focusTarget])
 
@@ -1794,33 +1803,62 @@ export function BackboneGlobe3D({
     raycaster.params.Line.threshold = 2.6
     const ndc = new THREE.Vector2()
 
+    const applyTargetZoom = (rawZoom: number) => {
+      const nextZ = clampBackboneZoom(rawZoom, BACKBONE_ZOOM_MAX)
+      camStateRef.current.targetZoom = nextZ
+      const rounded = Math.round(nextZ * 100) / 100
+      if (Math.abs(rounded - lastReportedZoomRef.current) >= 0.01) {
+        lastReportedZoomRef.current = rounded
+        onZoomChangeRef.current(rounded)
+      }
+    }
+
     const handleWheel = (e: WheelEvent) => {
       const targetEl = e.target as HTMLElement | null
       if (targetEl?.closest('.bb-globe-lens-bar, .bb-visitor-panel, .aob-hover-card')) return
       e.preventDefault()
       onUserInteractRef.current?.()
-      let dy = e.deltaY
-      if (e.deltaMode === 1) dy *= 16
-      else if (e.deltaMode === 2) dy *= 120
-      const clampedDy = Math.max(-120, Math.min(120, dy))
-      const sens = e.ctrlKey ? 0.0085 : 0.0018
-      const factor = Math.exp(-clampedDy * sens)
-      const cam = camStateRef.current
-      const nextZ = Math.max(0.75, Math.min(3.4, cam.targetZoom * factor))
-      cam.targetZoom = nextZ
-      const rounded = Math.round(nextZ * 100) / 100
-      if (Math.abs(rounded - lastReportedZoomRef.current) >= 0.02) {
-        lastReportedZoomRef.current = rounded
-        onZoomChangeRef.current(rounded)
+      applyTargetZoom(camStateRef.current.targetZoom * wheelZoomFactor(e))
+    }
+
+    type SafariGestureEvent = Event & { scale?: number }
+    let gestureBaseZoom: number | null = null
+    const handleGestureStart = (e: Event) => {
+      e.preventDefault()
+      onUserInteractRef.current?.()
+      gestureBaseZoom = camStateRef.current.targetZoom
+    }
+    const handleGestureChange = (e: Event) => {
+      e.preventDefault()
+      if (activePointers.size >= 2) return
+      const ge = e as SafariGestureEvent
+      if (gestureBaseZoom !== null && typeof ge.scale === 'number' && Number.isFinite(ge.scale) && ge.scale > 0) {
+        applyTargetZoom(gestureBaseZoom * ge.scale)
       }
     }
-    const preventGesture = (e: Event) => e.preventDefault()
+    const handleGestureEnd = (e: Event) => {
+      e.preventDefault()
+      gestureBaseZoom = null
+    }
+
+    const activePointers = new Map<number, { x: number; y: number }>()
+    let pinchState: { dist: number; zoom: number } | null = null
 
     const handlePointerDown = (e: PointerEvent) => {
-      if (e.button !== 0) return
+      if (e.pointerType === 'mouse' && e.button !== 0) return
       const targetEl = e.target as HTMLElement | null
       if (targetEl?.closest('.bb-globe-lens-bar, .bb-visitor-panel, .aob-hover-card')) return
       onUserInteractRef.current?.()
+      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      if (activePointers.size === 2) {
+        const [p1, p2] = [...activePointers.values()]
+        pinchState = { dist: Math.max(10, Math.hypot(p2.x - p1.x, p2.y - p1.y)), zoom: camStateRef.current.targetZoom }
+        dragRef.current = null
+        camStateRef.current.velLon = 0
+        camStateRef.current.velLat = 0
+        return
+      }
+      if (activePointers.size > 2) return
       camStateRef.current.targetLon = null
       camStateRef.current.targetLat = null
       camStateRef.current.velLon = 0
@@ -1836,6 +1874,15 @@ export function BackboneGlobe3D({
       }
     }
     const handlePointerMove = (e: PointerEvent) => {
+      if (activePointers.has(e.pointerId)) {
+        activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      }
+      if (activePointers.size === 2 && pinchState) {
+        const [p1, p2] = [...activePointers.values()]
+        const dist = Math.max(10, Math.hypot(p2.x - p1.x, p2.y - p1.y))
+        applyTargetZoom(pinchState.zoom * (dist / pinchState.dist))
+        return
+      }
       const drag = dragRef.current
       if (!drag || drag.pointerId !== e.pointerId) return
       const dx = e.clientX - drag.lastX
@@ -1858,6 +1905,11 @@ export function BackboneGlobe3D({
       cam.velLat = Math.max(-1.6, Math.min(1.6, cam.velLat * 0.55 + dLat * 0.45))
     }
     const handlePointerUp = (e: PointerEvent) => {
+      activePointers.delete(e.pointerId)
+      if (activePointers.size < 2 && pinchState) {
+        pinchState = null
+        suppressClickUntilRef.current = performance.now() + 200
+      }
       const drag = dragRef.current
       if (!drag || drag.pointerId !== e.pointerId) return
       const wasMoved = drag.moved
@@ -1893,8 +1945,9 @@ export function BackboneGlobe3D({
     }
 
     container.addEventListener('wheel', handleWheel, { passive: false })
-    container.addEventListener('gesturestart', preventGesture, { passive: false } as AddEventListenerOptions)
-    container.addEventListener('gesturechange', preventGesture, { passive: false } as AddEventListenerOptions)
+    container.addEventListener('gesturestart', handleGestureStart, { passive: false } as AddEventListenerOptions)
+    container.addEventListener('gesturechange', handleGestureChange, { passive: false } as AddEventListenerOptions)
+    container.addEventListener('gestureend', handleGestureEnd, { passive: false } as AddEventListenerOptions)
     container.addEventListener('pointerdown', handlePointerDown)
     window.addEventListener('pointermove', handlePointerMove)
     window.addEventListener('pointerup', handlePointerUp)
@@ -1943,7 +1996,7 @@ export function BackboneGlobe3D({
         }
       }
 
-      const dist = Math.max(132, 345 / Math.max(0.65, c.zoom))
+      const dist = globeDistanceForZoom(c.zoom)
       camera.position.copy(latLonToVec3(c.lon, c.lat, dist))
 
       const effectiveTilt = c.tilt * Math.max(0, 1 - Math.max(0, c.zoom - 1.35) / 0.72)
@@ -2180,18 +2233,22 @@ export function BackboneGlobe3D({
       const h = container.clientHeight || 760
       camera.aspect = w / Math.max(1, h)
       camera.updateProjectionMatrix()
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
       renderer.setSize(w, h, false)
       lastMarkerSync = 0
     }
     const ro = new ResizeObserver(handleResize)
     ro.observe(container)
+    window.addEventListener('resize', handleResize)
 
     return () => {
       cancelAnimationFrame(raf)
       ro.disconnect()
+      window.removeEventListener('resize', handleResize)
       container.removeEventListener('wheel', handleWheel)
-      container.removeEventListener('gesturestart', preventGesture)
-      container.removeEventListener('gesturechange', preventGesture)
+      container.removeEventListener('gesturestart', handleGestureStart)
+      container.removeEventListener('gesturechange', handleGestureChange)
+      container.removeEventListener('gestureend', handleGestureEnd)
       container.removeEventListener('pointerdown', handlePointerDown)
       window.removeEventListener('pointermove', handlePointerMove)
       window.removeEventListener('pointerup', handlePointerUp)

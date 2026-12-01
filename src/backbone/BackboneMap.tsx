@@ -7,6 +7,7 @@ import world50m from 'world-atlas/countries-50m.json'
 import type { ActiveRouteTelemetry, BackboneFiber, BackboneGraph, BackboneHub, BackboneStation } from './backbone-model'
 import { computeFleetDefaultCenter, opticalVelocity } from './backbone-model'
 import { GLOBAL_HUB_DOTS, GLOBAL_SUBSEA_ATLAS, sampleSmoothCable } from './subsea-atlas'
+import { BACKBONE_2D_ZOOM_MAX, BACKBONE_ZOOM_MAX, BACKBONE_ZOOM_MIN, wheelZoomFactor } from './zoom-math'
 
 export type BackboneProjectionMode = '3d' | '2d'
 
@@ -107,6 +108,22 @@ const worldCountries50m = feature(
 ) as unknown as FeatureCollection<Geometry>
 
 const graticule = geoGraticule10()
+
+const NATURAL_EARTH_BASE_SCALE = 1000
+const naturalEarthPathCache = new Map<number, { land: Path2D; grat: Path2D }>()
+function getNaturalEarthPaths(rotateLon: number): { land: Path2D; grat: Path2D } | null {
+  if (typeof Path2D === 'undefined') return null
+  const cached = naturalEarthPathCache.get(rotateLon)
+  if (cached) return cached
+  const unitProj = geoNaturalEarth1().rotate([rotateLon, 0]).scale(NATURAL_EARTH_BASE_SCALE).translate([0, 0])
+  const toSvg = geoPath(unitProj)
+  const entry = {
+    land: new Path2D(toSvg(worldCountries50m) || ''),
+    grat: new Path2D(toSvg(graticule) || ''),
+  }
+  naturalEarthPathCache.set(rotateLon, entry)
+  return entry
+}
 
 const SAMPLED_AMBIENT_CABLES = GLOBAL_SUBSEA_ATLAS.map((cable) => ({
   ...cable,
@@ -342,21 +359,25 @@ export function BackboneMap({
   const routeAnimStartRef = useRef<number>(performance.now())
   const shockwavesRef = useRef<Shockwave[]>([])
   const prevCutSetRef = useRef<Set<string>>(new Set())
+  const lastReportedZoomRef = useRef(zoom)
+  const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map())
+  const pinchRef = useRef<{ dist: number; zoom: number } | null>(null)
   const onZoomChangeRef = useRef(onZoomChange)
   onZoomChangeRef.current = onZoomChange
   const onUserInteractRef = useRef(onUserInteract)
   onUserInteractRef.current = onUserInteract
 
-  // Sync external zoom prop (from + / - / reset buttons)
+  // Sync external zoom prop (from + / - / reset buttons); ignore echoed wheel values so trackpad never stutters!
   useEffect(() => {
+    if (Math.abs(zoom - lastReportedZoomRef.current) < 0.005) return
     const cam = camRef.current
-    if (Math.abs(zoom - cam.targetZoom) < 0.005) return
     if (latestRef.current.mode === '2d' && cam.targetZoom > 0) {
       const ratio = zoom / cam.targetZoom
       const curPan = cam.targetPan ?? cam.pan
       cam.targetPan = [curPan[0] * ratio, curPan[1] * ratio]
     }
     cam.targetZoom = zoom
+    lastReportedZoomRef.current = zoom
   }, [zoom])
 
   // Smooth camera fly-to on reset or mode switch
@@ -394,7 +415,50 @@ export function BackboneMap({
       }
     }
     cam.targetZoom = targetZ
+    lastReportedZoomRef.current = Math.round(targetZ * 100) / 100
   }, [focusTarget])
+
+  const applyAnchoredZoom = (rawZoom: number, mx: number, my: number) => {
+    const { mode: m, size: sz } = latestRef.current
+    const cam = camRef.current
+    const minZoom = BACKBONE_ZOOM_MIN
+    const maxZoom = m === '3d' ? BACKBONE_ZOOM_MAX : BACKBONE_2D_ZOOM_MAX
+    const oldZ = cam.targetZoom
+    const nextZ = Math.max(minZoom, Math.min(maxZoom, rawZoom))
+    if (Math.abs(nextZ - oldZ) < 0.0005) return
+
+    const cx = sz.width * 0.515
+    const cy = sz.height * 0.485
+
+    if (m === '2d') {
+      const ratio = nextZ / oldZ
+      const curPan = cam.targetPan ?? cam.pan
+      const nextPanX = (mx - cx) - ((mx - cx) - curPan[0]) * ratio
+      const nextPanY = (my - cy) - ((my - cy) - curPan[1]) * ratio
+      cam.targetPan = [nextPanX, nextPanY]
+      cam.velPan = [0, 0]
+    } else if (nextZ > oldZ && projectionRef.current?.invert) {
+      const geo = projectionRef.current.invert([mx, my])
+      if (geo && Number.isFinite(geo[0]) && Number.isFinite(geo[1])) {
+        const curRot = cam.targetRotation ?? cam.rotation
+        const dLon = ((-geo[0] - curRot[0] + 540) % 360) - 180
+        const dLat = Math.max(-62, Math.min(62, -geo[1])) - curRot[1]
+        const pull = Math.min(0.28, (nextZ / oldZ - 1) * 0.65)
+        cam.targetRotation = [
+          curRot[0] + dLon * pull,
+          Math.max(-65, Math.min(65, curRot[1] + dLat * pull)),
+        ]
+        cam.velRot = [0, 0]
+      }
+    }
+
+    cam.targetZoom = nextZ
+    const rounded = Math.round(nextZ * 100) / 100
+    if (Math.abs(rounded - lastReportedZoomRef.current) >= 0.01) {
+      lastReportedZoomRef.current = rounded
+      onZoomChangeRef.current(rounded)
+    }
+  }
 
   // Native non-passive wheel & Safari trackpad pinch listener
   useEffect(() => {
@@ -404,64 +468,46 @@ export function BackboneMap({
     const handleNativeWheel = (e: WheelEvent) => {
       e.preventDefault()
       onUserInteractRef.current?.()
-      const { mode: m, size: sz } = latestRef.current
-      const cam = camRef.current
-
-      let dy = e.deltaY
-      if (e.deltaMode === 1) dy *= 16
-      else if (e.deltaMode === 2) dy *= 120
-      const clampedDy = Math.max(-140, Math.min(140, dy))
-      const sensitivity = e.ctrlKey ? 0.0085 : 0.0024
-      const factor = Math.exp(-clampedDy * sensitivity)
-
-      const minZoom = m === '3d' ? 0.72 : 0.85
-      const maxZoom = m === '3d' ? 4.2 : 5.6
-      const oldZ = cam.targetZoom
-      const nextZ = Math.max(minZoom, Math.min(maxZoom, oldZ * factor))
-      if (Math.abs(nextZ - oldZ) < 0.0005) return
-
       const rect = canvas.getBoundingClientRect()
-      const mx = e.clientX - rect.left
-      const my = e.clientY - rect.top
-      const cx = sz.width * 0.515
-      const cy = sz.height * 0.485
-
-      if (m === '2d') {
-        const ratio = nextZ / oldZ
-        const curPan = cam.targetPan ?? cam.pan
-        const nextPanX = (mx - cx) - ((mx - cx) - curPan[0]) * ratio
-        const nextPanY = (my - cy) - ((my - cy) - curPan[1]) * ratio
-        cam.pan = [nextPanX, nextPanY]
-        cam.targetPan = null
-        cam.velPan = [0, 0]
-      } else if (nextZ > oldZ && projectionRef.current?.invert) {
-        const geo = projectionRef.current.invert([mx, my])
-        if (geo && Number.isFinite(geo[0]) && Number.isFinite(geo[1])) {
-          const curRot = cam.targetRotation ?? cam.rotation
-          const dLon = ((-geo[0] - curRot[0] + 540) % 360) - 180
-          const dLat = Math.max(-62, Math.min(62, -geo[1])) - curRot[1]
-          const pull = Math.min(0.28, (nextZ / oldZ - 1) * 0.65)
-          cam.targetRotation = [
-            curRot[0] + dLon * pull,
-            Math.max(-65, Math.min(65, curRot[1] + dLat * pull)),
-          ]
-          cam.velRot = [0, 0]
-        }
-      }
-
-      cam.targetZoom = nextZ
-      onZoomChangeRef.current(Math.round(nextZ * 100) / 100)
+      applyAnchoredZoom(
+        camRef.current.targetZoom * wheelZoomFactor(e),
+        e.clientX - rect.left,
+        e.clientY - rect.top,
+      )
     }
 
-    const preventGesture = (e: Event) => e.preventDefault()
+    type SafariGestureEvent = Event & { scale?: number; clientX?: number; clientY?: number }
+    let gestureBaseZoom: number | null = null
+    const handleGestureStart = (e: Event) => {
+      e.preventDefault()
+      onUserInteractRef.current?.()
+      gestureBaseZoom = camRef.current.targetZoom
+    }
+    const handleGestureChange = (e: Event) => {
+      e.preventDefault()
+      if (activePointersRef.current.size >= 2) return
+      const ge = e as SafariGestureEvent
+      if (gestureBaseZoom !== null && typeof ge.scale === 'number' && Number.isFinite(ge.scale) && ge.scale > 0) {
+        const rect = canvas.getBoundingClientRect()
+        const mx = typeof ge.clientX === 'number' ? ge.clientX - rect.left : rect.width * 0.515
+        const my = typeof ge.clientY === 'number' ? ge.clientY - rect.top : rect.height * 0.485
+        applyAnchoredZoom(gestureBaseZoom * ge.scale, mx, my)
+      }
+    }
+    const handleGestureEnd = (e: Event) => {
+      e.preventDefault()
+      gestureBaseZoom = null
+    }
 
     canvas.addEventListener('wheel', handleNativeWheel, { passive: false })
-    canvas.addEventListener('gesturestart', preventGesture, { passive: false } as AddEventListenerOptions)
-    canvas.addEventListener('gesturechange', preventGesture, { passive: false } as AddEventListenerOptions)
+    canvas.addEventListener('gesturestart', handleGestureStart, { passive: false } as AddEventListenerOptions)
+    canvas.addEventListener('gesturechange', handleGestureChange, { passive: false } as AddEventListenerOptions)
+    canvas.addEventListener('gestureend', handleGestureEnd, { passive: false } as AddEventListenerOptions)
     return () => {
       canvas.removeEventListener('wheel', handleNativeWheel)
-      canvas.removeEventListener('gesturestart', preventGesture)
-      canvas.removeEventListener('gesturechange', preventGesture)
+      canvas.removeEventListener('gesturestart', handleGestureStart)
+      canvas.removeEventListener('gesturechange', handleGestureChange)
+      canvas.removeEventListener('gestureend', handleGestureEnd)
     }
   }, [])
 
@@ -591,6 +637,8 @@ export function BackboneMap({
   // Dedicated 60fps HiDPI Canvas Render Loop
   useEffect(() => {
     let raf = 0
+    let bg2dCanvas: HTMLCanvasElement | null = null
+    let bg2dKey = ''
 
     const draw = (now: number) => {
       const canvas = canvasRef.current
@@ -627,9 +675,13 @@ export function BackboneMap({
         return
       }
 
-      // 1. Camera physics (fly-to easing + drag inertia + optional gentle NOC auto-orbit)
+      // 1. Camera physics (matched zoom/pan easing so cursor-anchored 2D zoom never drifts!)
       const cam = camRef.current
-      cam.zoom += (cam.targetZoom - cam.zoom) * 0.16
+      if (Math.abs(cam.targetZoom - cam.zoom) < 0.0005) {
+        cam.zoom = cam.targetZoom
+      } else {
+        cam.zoom += (cam.targetZoom - cam.zoom) * 0.22
+      }
 
       if (!dragRef.current) {
         if (cam.targetRotation) {
@@ -658,7 +710,7 @@ export function BackboneMap({
             cam.pan = [...cam.targetPan]
             cam.targetPan = null
           } else {
-            cam.pan = [cam.pan[0] + dx * 0.14, cam.pan[1] + dy * 0.14]
+            cam.pan = [cam.pan[0] + dx * 0.22, cam.pan[1] + dy * 0.22]
           }
         } else if (Math.hypot(cam.velPan[0], cam.velPan[1]) > 0.1) {
           cam.pan = [cam.pan[0] + cam.velPan[0], cam.pan[1] + cam.velPan[1]]
@@ -742,24 +794,85 @@ export function BackboneMap({
         ctx.clip()
       }
 
-      // Fine coordinate graticule
-      ctx.beginPath()
-      pathCtx(graticule)
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.085)'
-      ctx.lineWidth = 0.55
-      ctx.stroke()
+      // Fine coordinate graticule + High-res 50m Landmass with luminous coastal rim
+      if (m === '2d') {
+        const baseScale = Math.min(sz.width / 4.7, sz.height / 2.45)
+        const s = baseScale * cam.zoom
+        const tx = cx + cam.pan[0]
+        const ty = cy + cam.pan[1]
+        const rotLon = latestRef.current.mapRotateLon
+        const key = `${targetW}x${targetH}:${dpr}:${rotLon}:${s.toFixed(3)}:${tx.toFixed(2)}:${ty.toFixed(2)}`
+        const paths = getNaturalEarthPaths(rotLon)
+        if (paths) {
+          if (!bg2dCanvas) bg2dCanvas = document.createElement('canvas')
+          if (bg2dCanvas.width !== targetW || bg2dCanvas.height !== targetH) {
+            bg2dCanvas.width = targetW
+            bg2dCanvas.height = targetH
+            bg2dKey = ''
+          }
+          if (bg2dKey !== key) {
+            const bctx = bg2dCanvas.getContext('2d')
+            if (bctx) {
+              bctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+              bctx.clearRect(0, 0, sz.width, sz.height)
+              bctx.save()
+              bctx.translate(tx, ty)
+              const factor = s / NATURAL_EARTH_BASE_SCALE
+              bctx.scale(factor, factor)
 
-      // High-res 50m Landmass with luminous coastal rim
-      ctx.beginPath()
-      pathCtx(worldCountries50m)
-      ctx.fillStyle = '#0f1828'
-      ctx.fill()
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.16)'
-      ctx.lineWidth = 1.9
-      ctx.stroke()
-      ctx.strokeStyle = 'rgba(148, 186, 224, 0.34)'
-      ctx.lineWidth = 0.65
-      ctx.stroke()
+              bctx.strokeStyle = 'rgba(148, 163, 184, 0.085)'
+              bctx.lineWidth = 0.55 / factor
+              bctx.stroke(paths.grat)
+
+              bctx.fillStyle = '#0f1828'
+              bctx.fill(paths.land)
+              bctx.strokeStyle = 'rgba(56, 189, 248, 0.16)'
+              bctx.lineWidth = 1.9 / factor
+              bctx.stroke(paths.land)
+              bctx.strokeStyle = 'rgba(148, 186, 224, 0.34)'
+              bctx.lineWidth = 0.65 / factor
+              bctx.stroke(paths.land)
+              bctx.restore()
+            }
+            bg2dKey = key
+          }
+          ctx.drawImage(bg2dCanvas, 0, 0, sz.width, sz.height)
+        } else {
+          ctx.beginPath()
+          pathCtx(graticule)
+          ctx.strokeStyle = 'rgba(148, 163, 184, 0.085)'
+          ctx.lineWidth = 0.55
+          ctx.stroke()
+
+          ctx.beginPath()
+          pathCtx(worldCountries50m)
+          ctx.fillStyle = '#0f1828'
+          ctx.fill()
+          ctx.strokeStyle = 'rgba(56, 189, 248, 0.16)'
+          ctx.lineWidth = 1.9
+          ctx.stroke()
+          ctx.strokeStyle = 'rgba(148, 186, 224, 0.34)'
+          ctx.lineWidth = 0.65
+          ctx.stroke()
+        }
+      } else {
+        ctx.beginPath()
+        pathCtx(graticule)
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.085)'
+        ctx.lineWidth = 0.55
+        ctx.stroke()
+
+        ctx.beginPath()
+        pathCtx(worldCountries50m)
+        ctx.fillStyle = '#0f1828'
+        ctx.fill()
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.16)'
+        ctx.lineWidth = 1.9
+        ctx.stroke()
+        ctx.strokeStyle = 'rgba(148, 186, 224, 0.34)'
+        ctx.lineWidth = 0.65
+        ctx.stroke()
+      }
 
       // Warm-cyan coastal landing hub night-light halos
       const shimmer = 0.55 + 0.45 * Math.sin(now * 0.0018)
@@ -1411,6 +1524,19 @@ export function BackboneMap({
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     e.currentTarget.setPointerCapture(e.pointerId)
     onUserInteractRef.current?.()
+    activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    if (activePointersRef.current.size === 2) {
+      const [p1, p2] = [...activePointersRef.current.values()]
+      pinchRef.current = {
+        dist: Math.max(10, Math.hypot(p2.x - p1.x, p2.y - p1.y)),
+        zoom: camRef.current.targetZoom,
+      }
+      dragRef.current = null
+      camRef.current.velRot = [0, 0]
+      camRef.current.velPan = [0, 0]
+      return
+    }
+    if (activePointersRef.current.size > 2) return
     camRef.current.targetRotation = null
     camRef.current.targetPan = null
     camRef.current.velRot = [0, 0]
@@ -1426,6 +1552,18 @@ export function BackboneMap({
   }
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (activePointersRef.current.has(e.pointerId)) {
+      activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    }
+    if (activePointersRef.current.size === 2 && pinchRef.current) {
+      const [p1, p2] = [...activePointersRef.current.values()]
+      const dist = Math.max(10, Math.hypot(p2.x - p1.x, p2.y - p1.y))
+      const rect = e.currentTarget.getBoundingClientRect()
+      const mx = (p1.x + p2.x) / 2 - rect.left
+      const my = (p1.y + p2.y) / 2 - rect.top
+      applyAnchoredZoom(pinchRef.current.zoom * (dist / pinchRef.current.dist), mx, my)
+      return
+    }
     const drag = dragRef.current
     if (drag && drag.pointerId === e.pointerId) {
       const dx = e.clientX - drag.lastX
@@ -1489,6 +1627,10 @@ export function BackboneMap({
   }
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    activePointersRef.current.delete(e.pointerId)
+    if (activePointersRef.current.size < 2 && pinchRef.current) {
+      pinchRef.current = null
+    }
     const drag = dragRef.current
     if (!drag || drag.pointerId !== e.pointerId) return
     dragRef.current = null

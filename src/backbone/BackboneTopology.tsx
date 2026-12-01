@@ -3,6 +3,8 @@ import {
   Activity,
   ExternalLink,
   Maximize2,
+  Minus,
+  Plus,
   RotateCcw,
   Scissors,
   X,
@@ -20,6 +22,7 @@ import { countryFlag, resolveFiberCarrier, resolveStationCarrier } from './carri
 import { displayChainLabel, displayStationName } from './telemetry-widgets'
 import { openServerDetail } from '../server-detail-route'
 import { useBackboneUi } from './backbone-i18n'
+import { wheelZoomFactor } from './zoom-math'
 
 interface BackboneTopologyProps {
   graph: BackboneGraph
@@ -195,6 +198,10 @@ export function BackboneTopology({
   const [customPositions, setCustomPositions] = useState<Record<string, NodePos>>({})
   const [pan, setPan] = useState<NodePos>({ x: 24, y: 120 })
   const [scale, setScale] = useState(0.88)
+  const viewRef = useRef({ pan: { x: 24, y: 120 }, scale: 0.88 })
+  viewRef.current = { pan, scale }
+  const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map())
+  const pinchRef = useRef<{ dist: number; scale: number } | null>(null)
   const [pulsePhase, setPulsePhase] = useState(0)
 
   // Real fleet fibers (exclude virtual SZX node — LinkScope replaces it with the 3 explicit China Carrier Entry nodes!)
@@ -316,31 +323,69 @@ export function BackboneTopology({
     return () => cancelAnimationFrame(raf)
   }, [])
 
-  // Native non-passive cursor-anchored wheel zoom
+  const zoomAtPoint = (rawScale: number, mx: number, my: number) => {
+    const cur = viewRef.current
+    const nextScale = Math.max(0.42, Math.min(2.2, rawScale))
+    if (Math.abs(nextScale - cur.scale) < 0.0005) return
+    const ratio = nextScale / cur.scale
+    const nextPan = {
+      x: mx - (mx - cur.pan.x) * ratio,
+      y: my - (my - cur.pan.y) * ratio,
+    }
+    viewRef.current = { pan: nextPan, scale: nextScale }
+    setScale(nextScale)
+    setPan(nextPan)
+  }
+
+  const stepZoom = (factor: number) => {
+    const vp = viewportRef.current
+    const rect = vp?.getBoundingClientRect()
+    const cx = rect ? rect.width / 2 : 420
+    const cy = rect ? rect.height / 2 : 300
+    zoomAtPoint(viewRef.current.scale * factor, cx, cy)
+  }
+
+  // Native non-passive cursor-anchored wheel & Safari trackpad pinch zoom
   useEffect(() => {
     const vp = viewportRef.current
     if (!vp) return
     const handleWheel = (e: WheelEvent) => {
+      if ((e.target as HTMLElement | null)?.closest('.ls-route-drawer')) return
       e.preventDefault()
-      let dy = e.deltaY
-      if (e.deltaMode === 1) dy *= 16
-      else if (e.deltaMode === 2) dy *= 120
-      const factor = Math.exp(-Math.max(-140, Math.min(140, dy)) * (e.ctrlKey ? 0.008 : 0.0022))
       const rect = vp.getBoundingClientRect()
-      const mx = e.clientX - rect.left
-      const my = e.clientY - rect.top
-      setScale((oldScale) => {
-        const nextScale = Math.max(0.45, Math.min(1.85, oldScale * factor))
-        const ratio = nextScale / oldScale
-        setPan((oldPan) => ({
-          x: mx - (mx - oldPan.x) * ratio,
-          y: my - (my - oldPan.y) * ratio,
-        }))
-        return nextScale
-      })
+      zoomAtPoint(viewRef.current.scale * wheelZoomFactor(e), e.clientX - rect.left, e.clientY - rect.top)
+    }
+    type SafariGestureEvent = Event & { scale?: number; clientX?: number; clientY?: number }
+    let gestureBaseScale: number | null = null
+    const handleGestureStart = (e: Event) => {
+      e.preventDefault()
+      gestureBaseScale = viewRef.current.scale
+    }
+    const handleGestureChange = (e: Event) => {
+      e.preventDefault()
+      if (activePointersRef.current.size >= 2) return
+      const ge = e as SafariGestureEvent
+      if (gestureBaseScale !== null && typeof ge.scale === 'number' && Number.isFinite(ge.scale) && ge.scale > 0) {
+        const rect = vp.getBoundingClientRect()
+        const mx = typeof ge.clientX === 'number' ? ge.clientX - rect.left : rect.width / 2
+        const my = typeof ge.clientY === 'number' ? ge.clientY - rect.top : rect.height / 2
+        zoomAtPoint(gestureBaseScale * ge.scale, mx, my)
+      }
+    }
+    const handleGestureEnd = (e: Event) => {
+      e.preventDefault()
+      gestureBaseScale = null
     }
     vp.addEventListener('wheel', handleWheel, { passive: false })
-    return () => vp.removeEventListener('wheel', handleWheel)
+    vp.addEventListener('gesturestart', handleGestureStart, { passive: false } as AddEventListenerOptions)
+    vp.addEventListener('gesturechange', handleGestureChange, { passive: false } as AddEventListenerOptions)
+    vp.addEventListener('gestureend', handleGestureEnd, { passive: false } as AddEventListenerOptions)
+    return () => {
+      vp.removeEventListener('wheel', handleWheel)
+      vp.removeEventListener('gesturestart', handleGestureStart)
+      vp.removeEventListener('gesturechange', handleGestureChange)
+      vp.removeEventListener('gestureend', handleGestureEnd)
+    }
   }, [])
 
   const positions = useMemo(() => ({ ...layoutData.positions, ...customPositions }), [layoutData.positions, customPositions])
@@ -655,11 +700,22 @@ export function BackboneTopology({
 
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if ((e.target as HTMLElement).closest('.ls-card, .ls-route-drawer')) return
+    activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    if (activePointersRef.current.size === 2) {
+      const [p1, p2] = [...activePointersRef.current.values()]
+      pinchRef.current = {
+        dist: Math.max(10, Math.hypot(p2.x - p1.x, p2.y - p1.y)),
+        scale: viewRef.current.scale,
+      }
+      dragCanvasRef.current = null
+      return
+    }
+    if (activePointersRef.current.size > 2) return
     // Clicking blank canvas returns to overview (exact LinkScope interaction)
     if (selectedPresetId) setSelectedPresetId(null)
     if (selectedStationId) setSelectedStationId(null)
     e.currentTarget.setPointerCapture(e.pointerId)
-    dragCanvasRef.current = { pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, origPan: { ...pan } }
+    dragCanvasRef.current = { pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, origPan: { ...viewRef.current.pan } }
   }
 
   const handleNodePointerDown = (e: React.PointerEvent<HTMLDivElement>, nodeId: string) => {
@@ -671,10 +727,24 @@ export function BackboneTopology({
   }
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (activePointersRef.current.has(e.pointerId)) {
+      activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    }
+    if (activePointersRef.current.size === 2 && pinchRef.current) {
+      const [p1, p2] = [...activePointersRef.current.values()]
+      const dist = Math.max(10, Math.hypot(p2.x - p1.x, p2.y - p1.y))
+      const rect = e.currentTarget.getBoundingClientRect()
+      zoomAtPoint(
+        pinchRef.current.scale * (dist / pinchRef.current.dist),
+        (p1.x + p2.x) / 2 - rect.left,
+        (p1.y + p2.y) / 2 - rect.top,
+      )
+      return
+    }
     if (dragNodeRef.current && dragNodeRef.current.pointerId === e.pointerId) {
       const { nodeId, startX, startY, origPos } = dragNodeRef.current
-      const dx = (e.clientX - startX) / scale
-      const dy = (e.clientY - startY) / scale
+      const dx = (e.clientX - startX) / viewRef.current.scale
+      const dy = (e.clientY - startY) / viewRef.current.scale
       setCustomPositions((prev) => ({
         ...prev,
         [nodeId]: { x: origPos.x + dx, y: origPos.y + dy },
@@ -683,11 +753,17 @@ export function BackboneTopology({
     }
     if (dragCanvasRef.current && dragCanvasRef.current.pointerId === e.pointerId) {
       const { startX, startY, origPan } = dragCanvasRef.current
-      setPan({ x: origPan.x + (e.clientX - startX), y: origPan.y + (e.clientY - startY) })
+      const nextPan = { x: origPan.x + (e.clientX - startX), y: origPan.y + (e.clientY - startY) }
+      viewRef.current = { ...viewRef.current, pan: nextPan }
+      setPan(nextPan)
     }
   }
 
-  const handlePointerUp = () => {
+  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    activePointersRef.current.delete(e.pointerId)
+    if (activePointersRef.current.size < 2 && pinchRef.current) {
+      pinchRef.current = null
+    }
     dragNodeRef.current = null
     dragCanvasRef.current = null
   }
@@ -788,10 +864,18 @@ export function BackboneTopology({
               返回总览
             </button>
           )}
-          <button type="button" className="bb-pill-btn" title="复位画布视图" onClick={fitView}>
-            <Maximize2 size={12} />
-            <span className="bb-mono">{Math.round(scale * 100)}%</span>
-          </button>
+          <div className="bb-feed-zoom" role="group" aria-label={lang === 'en' ? 'Zoom' : '画布缩放'}>
+            <button type="button" title={lang === 'en' ? 'Zoom out' : '缩小'} onClick={() => stepZoom(1 / 1.2)}>
+              <Minus size={12} />
+            </button>
+            <button type="button" title={lang === 'en' ? 'Fit to view' : '复位画布视图'} onClick={fitView}>
+              <Maximize2 size={11} />
+              <span className="bb-mono">{Math.round(scale * 100)}%</span>
+            </button>
+            <button type="button" title={lang === 'en' ? 'Zoom in' : '放大'} onClick={() => stepZoom(1.2)}>
+              <Plus size={12} />
+            </button>
+          </div>
         </div>
       </div>
 

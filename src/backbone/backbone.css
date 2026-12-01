@@ -53,7 +53,7 @@ html.theme-backbone .mini-detail {
 
 .bb-root {
   position: relative;
-  width: 100vw;
+  width: 100%;
   height: 100dvh;
   overflow: hidden;
   background:
@@ -1066,12 +1066,12 @@ html.theme-backbone .mini-detail {
 /* Regional Hub Cluster Breakdown Card — side-docked frosted glass so the 4K globe stays unobstructed */
 .bb-hub-card {
   position: absolute;
-  right: 26px;
-  top: 78px;
+  right: 20px;
+  top: 56px;
   z-index: 32;
   width: 404px;
-  max-width: calc(100vw - 32px);
-  max-height: calc(100dvh - 240px);
+  max-width: calc(100% - 32px);
+  max-height: calc(100% - 72px);
   display: flex;
   flex-direction: column;
   padding: 14px;
@@ -1224,11 +1224,13 @@ html.theme-backbone .mini-detail {
 .bb-station-card {
   position: absolute;
   left: 50%;
-  top: 84px;
+  top: 56px;
   transform: translateX(-50%);
   z-index: 30;
   width: 340px;
-  max-width: calc(100vw - 32px);
+  max-width: calc(100% - 32px);
+  max-height: calc(100% - 72px);
+  overflow-y: auto;
   padding: 13px;
   border-radius: 12px;
   background: rgba(8, 13, 23, 0.94);
@@ -2410,7 +2412,8 @@ html.theme-backbone .mini-detail {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  flex-wrap: wrap;
+  gap: 8px 16px;
   padding: 9px 22px;
   background: rgba(11, 17, 24, 0.92);
   border-top: 1px solid rgba(148, 163, 184, 0.12);
@@ -2462,6 +2465,7 @@ html.theme-backbone .mini-detail {
 .ls-topbar-controls {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
@@ -3372,7 +3376,7 @@ html.theme-backbone .mini-detail {
 .bb-mission-layout {
   display: flex;
   flex-direction: column;
-  width: 100vw;
+  width: 100%;
   height: 100dvh;
   overflow: hidden;
   background: #04070e;
@@ -3532,6 +3536,7 @@ html.theme-backbone .mini-detail {
 
 /* Split Stage + Right Persistent FLEET STATUS Sidebar */
 .bb-workspace-split {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: flex;
@@ -7499,5 +7504,137 @@ html.theme-backbone .mini-detail {
 
   .bb-ops-admin-btn {
     padding: 0 7px;
+  }
+}
+
+/* Prevent Safari/iOS bounce-scroll & native page zoom hijacking interactive canvases */
+.bb-canvas-wrap,
+.bb-webgl-wrap,
+.bb-radar-wrap,
+.ls-canvas-viewport {
+  touch-action: none;
+  overscroll-behavior: none;
+}
+
+.ls-topbar-controls .bb-feed-zoom button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Browser whole-page zoom (125%–200% Cmd+/Cmd-) responsive protection: prevent clipped bars & colliding overlays */
+@media (max-width: 1200px) {
+  .bb-ops-bar {
+    padding: 0 10px;
+    gap: 6px;
+  }
+
+  .bb-ops-left,
+  .bb-ops-right {
+    gap: 5px;
+  }
+
+  .bb-ops-left .bb-seg button {
+    padding: 4px 8px;
+    font-size: 11px;
+    gap: 4px;
+  }
+
+  .bb-ops-admin-btn span {
+    display: none;
+  }
+
+  .bb-ops-admin-btn {
+    padding: 0 7px;
+  }
+
+  .bb-feed-corridors {
+    display: none;
+  }
+
+  .bb-fleet-sidebar {
+    width: 292px;
+  }
+}
+
+@media (max-width: 1040px) {
+  .bb-ops-bar .bb-route-wrap {
+    display: none;
+  }
+
+  .bb-ops-title {
+    max-width: 108px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .bb-stage-legend {
+    display: none;
+  }
+}
+
+@media (max-width: 960px) {
+  .bb-fleet-sidebar {
+    position: absolute;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    width: min(320px, 88vw);
+    box-shadow: -16px 0 44px rgba(0, 0, 0, 0.75);
+  }
+}
+
+@media (max-width: 880px) and (min-width: 761px) {
+  .bb-ops-bar {
+    height: auto;
+    min-height: 44px;
+    flex-wrap: wrap;
+    row-gap: 5px;
+    padding: 6px 10px;
+  }
+
+  .bb-ops-left {
+    flex: 1 1 auto;
+  }
+
+  .bb-ops-right {
+    margin-left: auto;
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-height: 640px) {
+  .bb-stage-legend {
+    display: none;
+  }
+
+  .bb-globe-lens-bar {
+    top: 10px;
+    right: 12px;
+  }
+
+  .bb-stage-bl {
+    left: 12px;
+    bottom: 10px;
+    width: 248px;
+    max-height: calc(100% - 62px);
+    overflow-y: auto;
+  }
+
+  .bb-visitor-panel {
+    top: 48px;
+    right: 12px;
+    max-height: calc(100% - 58px);
+  }
+}
+
+@media (max-width: 760px) {
+  .bb-workspace-split {
+    padding-bottom: calc(54px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .bfo-shell {
+    padding: 12px 12px 24px;
   }
 }

@@ -36,6 +36,7 @@ import { BackboneGlobe3D } from './BackboneGlobe3D'
 import { BackboneOrbitRadar } from './BackboneOrbitRadar'
 import { BackboneTopology } from './BackboneTopology'
 import { BackboneFleetOverview, type FleetOverviewTab } from './BackboneFleetOverview'
+import { BACKBONE_2D_ZOOM_MAX, BACKBONE_ZOOM_MAX, BACKBONE_ZOOM_MIN } from './zoom-math'
 import {
   BACKBONE_COLOR_KEY,
   BACKBONE_LANG_KEY,
@@ -1088,7 +1089,9 @@ export default function BackboneApp({
                     onClick={() => {
                       const hub = graph.hubMap.get(station.code)
                       if (hub) {
-                        setFocusTarget({ coords: [...hub.coords], zoom: Math.max(zoom, 1.55), seq: Date.now() })
+                        const targetZ = Math.max(zoom, 1.55)
+                        setZoom(targetZ)
+                        setFocusTarget({ coords: [...hub.coords], zoom: targetZ, seq: Date.now() })
                         setAutoOrbit(false)
                       }
                       setSelectedHubCode(null)
@@ -1246,7 +1249,7 @@ export default function BackboneApp({
               <button
                 type="button"
                 title="缩小"
-                onClick={() => setZoom((z) => Math.max(0.75, Math.round((z / 1.2) * 100) / 100))}
+                onClick={() => setZoom((z) => Math.max(BACKBONE_ZOOM_MIN, Math.round((z / 1.2) * 100) / 100))}
               >
                 <Minus size={12} />
               </button>
@@ -1254,7 +1257,10 @@ export default function BackboneApp({
               <button
                 type="button"
                 title="放大"
-                onClick={() => setZoom((z) => Math.min(3.4, Math.round((z * 1.2) * 100) / 100))}
+                onClick={() => {
+                  const maxZ = mode === '2d' ? BACKBONE_2D_ZOOM_MAX : BACKBONE_ZOOM_MAX
+                  setZoom((z) => Math.min(maxZ, Math.round((z * 1.2) * 100) / 100))
+                }}
               >
                 <Plus size={12} />
               </button>

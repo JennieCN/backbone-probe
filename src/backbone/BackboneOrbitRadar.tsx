@@ -11,6 +11,13 @@ import {
 import { countryFlag, resolveStationCarrier } from './carrier-tier'
 import { displayStationName, UnlockMicroBadges } from './telemetry-widgets'
 import { openServerDetail } from '../server-detail-route'
+import {
+  BACKBONE_ZOOM_MAX,
+  clampBackboneZoom,
+  radarRadiusForZoom,
+  radarZoomForRadius,
+  wheelZoomFactor,
+} from './zoom-math'
 
 interface BackboneOrbitRadarProps {
   graph: BackboneGraph
@@ -416,8 +423,8 @@ export function BackboneOrbitRadar({
   const camRef = useRef({
     azimuth: 0.36,
     polar: 0.82,
-    radius: Math.max(135, Math.min(340, 315 / Math.max(0.75, zoom))),
-    targetRadius: Math.max(135, Math.min(340, 315 / Math.max(0.75, zoom))),
+    radius: radarRadiusForZoom(zoom),
+    targetRadius: radarRadiusForZoom(zoom),
     velAz: 0,
     velPol: 0,
   })
@@ -439,7 +446,7 @@ export function BackboneOrbitRadar({
 
   useEffect(() => {
     if (Math.abs(zoom - lastReportedZoomRef.current) > 0.005) {
-      camRef.current.targetRadius = Math.max(135, Math.min(340, 315 / Math.max(0.75, zoom)))
+      camRef.current.targetRadius = radarRadiusForZoom(zoom)
       lastReportedZoomRef.current = zoom
     }
   }, [zoom])
@@ -448,7 +455,8 @@ export function BackboneOrbitRadar({
     if (resetSignal === 0) return
     camRef.current.azimuth = 0.36
     camRef.current.polar = 0.82
-    camRef.current.targetRadius = 268
+    camRef.current.targetRadius = radarRadiusForZoom(1.25)
+    lastReportedZoomRef.current = 1.25
     camRef.current.velAz = 0
     camRef.current.velPol = 0
   }, [resetSignal])
@@ -801,10 +809,36 @@ export function BackboneOrbitRadar({
     const raycaster = new THREE.Raycaster()
     const ndc = new THREE.Vector2()
 
+    const applyRadarZoom = (rawZoom: number) => {
+      const nextZoom = clampBackboneZoom(rawZoom, BACKBONE_ZOOM_MAX)
+      camRef.current.targetRadius = radarRadiusForZoom(nextZoom)
+      const rounded = Math.round(nextZoom * 100) / 100
+      if (Math.abs(rounded - lastReportedZoomRef.current) >= 0.01) {
+        lastReportedZoomRef.current = rounded
+        onZoomChangeRef.current(rounded)
+      }
+    }
+
+    const activePointers = new Map<number, { x: number; y: number }>()
+    let pinchState: { dist: number; zoom: number } | null = null
+
     const onPointerDown = (e: PointerEvent) => {
-      if (e.button !== 0) return
+      if (e.pointerType === 'mouse' && e.button !== 0) return
       const targetEl = e.target as HTMLElement | null
       if (targetEl?.closest('.bb-radar-inspector')) return
+      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      if (activePointers.size === 2) {
+        const [p1, p2] = [...activePointers.values()]
+        pinchState = {
+          dist: Math.max(10, Math.hypot(p2.x - p1.x, p2.y - p1.y)),
+          zoom: radarZoomForRadius(camRef.current.targetRadius),
+        }
+        dragRef.current = null
+        camRef.current.velAz = 0
+        camRef.current.velPol = 0
+        return
+      }
+      if (activePointers.size > 2) return
       dragRef.current = {
         id: e.pointerId,
         lx: e.clientX,
@@ -818,6 +852,15 @@ export function BackboneOrbitRadar({
       camRef.current.velPol = 0
     }
     const onPointerMove = (e: PointerEvent) => {
+      if (activePointers.has(e.pointerId)) {
+        activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      }
+      if (activePointers.size === 2 && pinchState) {
+        const [p1, p2] = [...activePointers.values()]
+        const dist = Math.max(10, Math.hypot(p2.x - p1.x, p2.y - p1.y))
+        applyRadarZoom(pinchState.zoom * (dist / pinchState.dist))
+        return
+      }
       const d = dragRef.current
       if (!d || d.id !== e.pointerId) return
       const dx = e.clientX - d.lx
@@ -837,6 +880,11 @@ export function BackboneOrbitRadar({
       camRef.current.velPol = Math.max(-0.035, Math.min(0.035, camRef.current.velPol * 0.55 + dPol * 0.45))
     }
     const onPointerUp = (e: PointerEvent) => {
+      activePointers.delete(e.pointerId)
+      if (activePointers.size < 2 && pinchState) {
+        pinchState = null
+        suppressClickUntilRef.current = performance.now() + 200
+      }
       const d = dragRef.current
       if (!d || d.id !== e.pointerId) return
       const wasMoved = d.moved
@@ -873,28 +921,36 @@ export function BackboneOrbitRadar({
       const targetEl = e.target as HTMLElement | null
       if (targetEl?.closest('.bb-radar-inspector')) return
       e.preventDefault()
-      let dy = e.deltaY
-      if (e.deltaMode === 1) dy *= 16
-      else if (e.deltaMode === 2) dy *= 120
-      const clampedDy = Math.max(-120, Math.min(120, dy))
-      const sens = e.ctrlKey ? 0.0075 : 0.0018
-      const nextR = Math.max(135, Math.min(340, camRef.current.targetRadius * Math.exp(clampedDy * sens)))
-      camRef.current.targetRadius = nextR
-      const approxZoom = Math.round((315 / nextR) * 100) / 100
-      if (Math.abs(approxZoom - lastReportedZoomRef.current) >= 0.02) {
-        lastReportedZoomRef.current = approxZoom
-        onZoomChangeRef.current(approxZoom)
+      const curZoom = radarZoomForRadius(camRef.current.targetRadius)
+      applyRadarZoom(curZoom * wheelZoomFactor(e))
+    }
+    type SafariGestureEvent = Event & { scale?: number }
+    let gestureBaseZoom: number | null = null
+    const onGestureStart = (e: Event) => {
+      e.preventDefault()
+      gestureBaseZoom = radarZoomForRadius(camRef.current.targetRadius)
+    }
+    const onGestureChange = (e: Event) => {
+      e.preventDefault()
+      if (activePointers.size >= 2) return
+      const ge = e as SafariGestureEvent
+      if (gestureBaseZoom !== null && typeof ge.scale === 'number' && Number.isFinite(ge.scale) && ge.scale > 0) {
+        applyRadarZoom(gestureBaseZoom * ge.scale)
       }
     }
-    const preventGesture = (e: Event) => e.preventDefault()
+    const onGestureEnd = (e: Event) => {
+      e.preventDefault()
+      gestureBaseZoom = null
+    }
 
     container.addEventListener('pointerdown', onPointerDown)
     window.addEventListener('pointermove', onPointerMove)
     window.addEventListener('pointerup', onPointerUp)
     window.addEventListener('pointercancel', onPointerUp)
     container.addEventListener('wheel', onWheel, { passive: false })
-    container.addEventListener('gesturestart', preventGesture, { passive: false } as AddEventListenerOptions)
-    container.addEventListener('gesturechange', preventGesture, { passive: false } as AddEventListenerOptions)
+    container.addEventListener('gesturestart', onGestureStart, { passive: false } as AddEventListenerOptions)
+    container.addEventListener('gesturechange', onGestureChange, { passive: false } as AddEventListenerOptions)
+    container.addEventListener('gestureend', onGestureEnd, { passive: false } as AddEventListenerOptions)
 
     const tmpVec = new THREE.Vector3()
     const ringLabelPts = [
@@ -1009,25 +1065,30 @@ export function BackboneOrbitRadar({
     }
     raf = requestAnimationFrame(animate)
 
-    const ro = new ResizeObserver(() => {
+    const handleResize = () => {
       const w = container.clientWidth || 1280
       const h = container.clientHeight || 760
       camera.aspect = w / Math.max(1, h)
       camera.updateProjectionMatrix()
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
       renderer.setSize(w, h, false)
-    })
+    }
+    const ro = new ResizeObserver(handleResize)
     ro.observe(container)
+    window.addEventListener('resize', handleResize)
 
     return () => {
       cancelAnimationFrame(raf)
       ro.disconnect()
+      window.removeEventListener('resize', handleResize)
       container.removeEventListener('pointerdown', onPointerDown)
       window.removeEventListener('pointermove', onPointerMove)
       window.removeEventListener('pointerup', onPointerUp)
       window.removeEventListener('pointercancel', onPointerUp)
       container.removeEventListener('wheel', onWheel)
-      container.removeEventListener('gesturestart', preventGesture)
-      container.removeEventListener('gesturechange', preventGesture)
+      container.removeEventListener('gesturestart', onGestureStart)
+      container.removeEventListener('gesturechange', onGestureChange)
+      container.removeEventListener('gestureend', onGestureEnd)
       renderer.dispose()
       if (dom.parentNode === container) container.removeChild(dom)
     }
