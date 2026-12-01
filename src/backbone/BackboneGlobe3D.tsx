@@ -39,11 +39,17 @@ import {
 } from './globe-tiles'
 import {
   buildMemberGlobeOverlay,
+  compactMemberClientIps,
   formatBytesCompact,
+  formatMemberPinDisplay,
   formatRelativeTime,
+  layoutGlobeOverlayLabels,
+  localizeMemberCity,
   maskMemberUsername,
   type AdminMemberActivityPayload,
   type MemberGlobeOverlay,
+  type OverlayLabelInput,
+  type ScreenBoxObstacle,
 } from './admin-members'
 
 export type BackboneGlobeLens = 'routing' | 'visitor' | 'heatmap'
@@ -727,6 +733,7 @@ export function BackboneGlobe3D({
   const markerElsRef = useRef<Map<string, HTMLDivElement>>(new Map())
   const apexElRef = useRef<HTMLDivElement | null>(null)
   const visitorPinElsRef = useRef<Map<string, HTMLDivElement>>(new Map())
+  const leaderSvgRef = useRef<SVGSVGElement | null>(null)
   const [markers, setMarkers] = useState<ProjectedMarker[]>([])
   const [apexTag, setApexTag] = useState<ProjectedApexTag | null>(null)
   const [hoveredHubCode, setHoveredHubCode] = useState<string | null>(null)
@@ -750,7 +757,15 @@ export function BackboneGlobe3D({
   const [visitorPanelCollapsed, setVisitorPanelCollapsed] = useState(false)
   const [adminMembers, setAdminMembers] = useState<AdminMemberActivityPayload | null>(null)
   const [adminMembersLoading, setAdminMembersLoading] = useState(false)
-  const [visitorSubTab, setVisitorSubTab] = useState<'self' | 'members'>('self')
+  const [visitorSubTab, setVisitorSubTab] = useState<'self' | 'members'>(() => {
+    try {
+      const t = new URLSearchParams(window.location.search).get('tab')
+      if (t === 'members') return 'members'
+    } catch {
+      /* ignore */
+    }
+    return 'self'
+  })
   const [includeSelfMembers, setIncludeSelfMembers] = useState(false)
   const [selectedMemberUser, setSelectedMemberUser] = useState<string | null>(null)
   const [dayNight, setDayNight] = useState(true)
@@ -1085,6 +1100,7 @@ export function BackboneGlobe3D({
     dayNight,
     visitorAnalysis,
     visitorSubTab,
+    visitorPanelCollapsed,
     memberOverlay,
   })
   latestRef.current = {
@@ -1102,6 +1118,7 @@ export function BackboneGlobe3D({
     dayNight,
     visitorAnalysis,
     visitorSubTab,
+    visitorPanelCollapsed,
     memberOverlay,
   }
 
@@ -2258,6 +2275,7 @@ export function BackboneGlobe3D({
       }
 
       camDir.copy(camera.position).normalize()
+      const cityObstacles: ScreenBoxObstacle[] = []
       for (const hub of g.hubs) {
         const el = markerElsRef.current.get(hub.code)
         if (!el) continue
@@ -2270,6 +2288,10 @@ export function BackboneGlobe3D({
         el.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0)`
         el.style.opacity = vis ? '1' : '0'
         el.style.pointerEvents = vis ? '' : 'none'
+        if (vis) {
+          cityObstacles.push({ x: sx, y: sy, width: 78, height: 28 })
+          cityObstacles.push({ x: sx, y: sy - 24, width: 88, height: 22 })
+        }
       }
 
       const activeSortedNow = curves
@@ -2289,6 +2311,17 @@ export function BackboneGlobe3D({
         apexElRef.current.style.opacity = vis ? '1' : '0'
       }
 
+      const leaderParts: string[] = []
+      const overlayInputs: OverlayLabelInput[] = []
+      const overlayEls = new Map<string, { el: HTMLDivElement; color: string }>()
+      const panelMarginRight = latestRef.current.lens === 'visitor' && !latestRef.current.visitorPanelCollapsed ? 356 : 24
+      const layoutBounds = {
+        minX: 24,
+        maxX: Math.max(220, cw - panelMarginRight),
+        minY: 54,
+        maxY: Math.max(180, ch - 46),
+      }
+
       if (latestRef.current.lens === 'visitor' && latestRef.current.visitorSubTab === 'members' && latestRef.current.memberOverlay) {
         for (const pin of latestRef.current.memberOverlay.pins) {
           const el = visitorPinElsRef.current.get(pin.id)
@@ -2299,9 +2332,20 @@ export function BackboneGlobe3D({
           tmpVec.copy(pt).project(camera)
           const ox = (tmpVec.x * 0.5 + 0.5) * cw
           const oy = (-tmpVec.y * 0.5 + 0.5) * ch
-          const vis = facing && tmpVec.z < 1 && ox > 30 && ox < cw - 30 && oy > 24 && oy < ch - 24
-          el.style.transform = `translate3d(${ox.toFixed(1)}px, ${(oy - 14).toFixed(1)}px, 0) translate(-50%, -100%)`
-          el.style.opacity = vis ? '1' : '0'
+          const vis = facing && tmpVec.z < 1 && ox > 24 && ox < cw - 24 && oy > 24 && oy < ch - 24
+          if (!vis) {
+            el.style.opacity = '0'
+            continue
+          }
+          overlayEls.set(pin.id, { el, color: pin.online ? 'rgba(251,191,36,0.72)' : 'rgba(148,163,184,0.58)' })
+          overlayInputs.push({
+            id: pin.id,
+            anchorX: ox,
+            anchorY: oy,
+            width: Math.max(88, el.offsetWidth || 126),
+            height: Math.max(22, el.offsetHeight || 24),
+            priority: (pin.online ? 10 : 0) + pin.memberNames.length,
+          })
         }
       } else if (latestRef.current.lens === 'visitor' && latestRef.current.visitorAnalysis) {
         const hops = latestRef.current.visitorAnalysis.hops
@@ -2314,15 +2358,57 @@ export function BackboneGlobe3D({
           tmpVec.copy(pt).project(camera)
           const ox = (tmpVec.x * 0.5 + 0.5) * cw
           const oy = (-tmpVec.y * 0.5 + 0.5) * ch
-          const vis = facing && tmpVec.z < 1 && ox > 30 && ox < cw - 30 && oy > 24 && oy < ch - 24
-          if (hop.role === 'direct-origin') {
-            el.style.transform = `translate3d(${(ox - 14).toFixed(1)}px, ${(oy + 12).toFixed(1)}px, 0) translate(-100%, -20%)`
-          } else if (hop.role === 'cf-edge') {
-            el.style.transform = `translate3d(${(ox + 16).toFixed(1)}px, ${(oy + 18).toFixed(1)}px, 0) translate(0%, -15%)`
-          } else {
-            el.style.transform = `translate3d(${ox.toFixed(1)}px, ${(oy - 16).toFixed(1)}px, 0) translate(-50%, -100%)`
+          const vis = facing && tmpVec.z < 1 && ox > 24 && ox < cw - 24 && oy > 24 && oy < ch - 24
+          if (!vis) {
+            el.style.opacity = '0'
+            continue
           }
-          el.style.opacity = vis ? '1' : '0'
+          const color =
+            hop.role === 'direct-origin'
+              ? 'rgba(251,191,36,0.72)'
+              : hop.role === 'cf-edge'
+                ? 'rgba(56,189,248,0.72)'
+                : 'rgba(52,211,153,0.78)'
+          const preferOffset: [number, number] =
+            hop.role === 'direct-origin'
+              ? [-96, -34]
+              : hop.role === 'cf-edge'
+                ? [72, 34]
+                : [0, -34]
+          overlayEls.set(hop.id, { el, color })
+          overlayInputs.push({
+            id: hop.id,
+            anchorX: ox,
+            anchorY: oy,
+            width: Math.max(100, el.offsetWidth || 168),
+            height: Math.max(22, el.offsetHeight || 24),
+            priority: hop.role === 'exit' ? 20 : hop.role === 'direct-origin' ? 15 : 10,
+            preferOffset,
+          })
+        }
+      }
+
+      if (overlayInputs.length > 0) {
+        const placed = layoutGlobeOverlayLabels(overlayInputs, cityObstacles, layoutBounds)
+        for (const p of placed) {
+          const entry = overlayEls.get(p.id)
+          if (!entry) continue
+          entry.el.style.transform = `translate3d(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px, 0) translate(-50%, -50%)`
+          entry.el.style.opacity = '1'
+          if (p.shifted) {
+            leaderParts.push(
+              `<line x1="${p.anchorX.toFixed(1)}" y1="${p.anchorY.toFixed(1)}" x2="${p.x.toFixed(1)}" y2="${p.y.toFixed(1)}" stroke="${entry.color}" stroke-width="1.15" stroke-dasharray="3 2.5" />` +
+                `<circle cx="${p.anchorX.toFixed(1)}" cy="${p.anchorY.toFixed(1)}" r="2.6" fill="${entry.color}" />`,
+            )
+          }
+        }
+      }
+
+      if (leaderSvgRef.current) {
+        const svgHtml = leaderParts.join('')
+        if (leaderSvgRef.current.dataset.prev !== svgHtml) {
+          leaderSvgRef.current.dataset.prev = svgHtml
+          leaderSvgRef.current.innerHTML = svgHtml
         }
       }
 
@@ -2673,6 +2759,12 @@ export function BackboneGlobe3D({
                         const dispName = isAdminView
                           ? maskMemberUsername(m.nickname || m.username, maskOwnIp)
                           : m.nickname || m.username
+                        const compactedIps = compactMemberClientIps(m.client_ips)
+                        const visibleRoutes = m.active_routes.slice(0, isSelected ? 6 : 1)
+                        const visibleIps = compactedIps.slice(0, isSelected ? 5 : 1)
+                        const hiddenDetailsCount =
+                          Math.max(0, m.active_routes.length - visibleRoutes.length) +
+                          Math.max(0, compactedIps.length - visibleIps.length)
                         return (
                           <div
                             key={m.username}
@@ -2716,9 +2808,9 @@ export function BackboneGlobe3D({
                               </div>
                             )}
 
-                            {m.active_routes.length > 0 && (
+                            {visibleRoutes.length > 0 && (
                               <div className="bb-member-routes">
-                                {m.active_routes.slice(0, isSelected ? 6 : 2).map((rt, rIdx) => (
+                                {visibleRoutes.map((rt, rIdx) => (
                                   <button
                                     key={`${rt.relay_name}-${rt.landing_name}-${rIdx}`}
                                     type="button"
@@ -2741,13 +2833,13 @@ export function BackboneGlobe3D({
                               </div>
                             )}
 
-                            {m.client_ips.length > 0 && (
+                            {visibleIps.length > 0 && (
                               <div className="bb-member-ips">
-                                {m.client_ips.slice(0, isSelected ? 5 : 2).map((cip, cIdx) => {
-                                  const loc = [cip.country, cip.region, cip.city].filter(Boolean).join(' · ')
+                                {visibleIps.map((cip, cIdx) => {
+                                  const cityZh = localizeMemberCity(cip.city, cip.region, cip.country)
                                   return (
                                     <button
-                                      key={`${cip.ip}-${cip.server_name}-${cIdx}`}
+                                      key={`${cip.ip}-${cityZh}-${cIdx}`}
                                       type="button"
                                       className="bb-member-ip-row bb-mono"
                                       onClick={(e) => {
@@ -2762,14 +2854,21 @@ export function BackboneGlobe3D({
                                     >
                                       <span className="bb-member-ip-addr">
                                         {isAdminView ? formatMaskedIpDisplay(cip.ip, maskOwnIp) : cip.ip}
+                                        <em> · {cityZh}</em>
                                       </span>
                                       <span className="bb-member-ip-loc">
-                                        {loc || '外部来源'}{cip.isp ? ` · ${cip.isp}` : ''} → {cip.server_name} ({cip.hits}次)
+                                        {cip.isp ? `${cip.isp} → ` : '→ '}
+                                        {cip.server_name}
+                                        {cip.serverCount > 1 ? ` 等${cip.serverCount}节点` : ''} ({cip.hits}次)
                                       </span>
                                     </button>
                                   )
                                 })}
                               </div>
+                            )}
+
+                            {!isSelected && hiddenDetailsCount > 0 && (
+                              <div className="bb-member-more bb-mono">点击卡片展开其余 {hiddenDetailsCount} 条线路 / IP 并在地球聚焦</div>
                             )}
                           </div>
                         )
@@ -2933,6 +3032,7 @@ export function BackboneGlobe3D({
 
       {/* AoBoBo-Style Precision Surface-Projected Constellation Markers & Luxury Tooltips */}
       <div className="bb-3d-badges" aria-label="全球节点星簇与三网优化光缆">
+        <svg ref={leaderSvgRef} className="bb-pin-leaders" aria-hidden="true" />
         {/* Live Visitor Route 3D Floating Pins (Self route OR Admin carpool member source cities) */}
         {lens === 'visitor' && visitorSubTab === 'members' && memberOverlay
           ? memberOverlay.pins.map((pin) => (
@@ -2942,14 +3042,10 @@ export function BackboneGlobe3D({
                   if (el) visitorPinElsRef.current.set(pin.id, el)
                   else visitorPinElsRef.current.delete(pin.id)
                 }}
-                className="bb-visitor-pin is-direct-origin bb-mono"
+                className={`bb-visitor-pin is-direct-origin ${pin.online ? '' : 'is-idle'} bb-mono`}
               >
                 <i />
-                <strong>
-                  {adminMembers?.access_level === 'admin' && maskOwnIp
-                    ? `${maskMemberUsername(pin.label.split(' · ')[0], true)}${pin.label.includes(' · ') ? ` · ${pin.label.split(' · ').slice(1).join(' · ')}` : ''}`
-                    : pin.label}
-                </strong>
+                <strong>{formatMemberPinDisplay(pin, adminMembers?.access_level === 'admin' && maskOwnIp)}</strong>
               </div>
             ))
           : lens === 'visitor' &&
