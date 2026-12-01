@@ -1818,10 +1818,11 @@ export function BackboneGlobe3D({
     )
     scene.add(stars)
 
-    // 2. Offline-safe 4K Base Earth + Multi-LOD Real Slippy Map Tile Overlay (Carto Dark/Voyager @2x & Esri Satellite z=2..8)
+    // 2. Offline-safe 4K Base Earth (recessed 0.14 units inward so curved map tiles NEVER Z-fight!)
+    //    + Multi-LOD Real Esri Map Tile Overlay (Satellite / Dark Canvas / Street Map z=2..9)
     const sunDir = computeSunDirection()
     const { dayMap, nightMap, specularMap } = getEarthTextures()
-    const earthGeo = new THREE.SphereGeometry(GLOBE_RADIUS, 128, 128)
+    const earthGeo = new THREE.SphereGeometry(GLOBE_RADIUS - 0.14, 128, 128)
     const earthMat = new THREE.ShaderMaterial({
       uniforms: {
         uDayMap: { value: dayMap },
@@ -2513,27 +2514,27 @@ export function BackboneGlobe3D({
         <div className="bb-lens-seg bb-mapstyle-seg" role="group" aria-label="地球底图风格">
           <button
             type="button"
-            className={mapStyle === 'dark' ? 'is-active' : ''}
-            onClick={() => setMapStyle('dark')}
-            title="暗夜高清地图（Carto Dark Matter Retina 多级瓦片，最高支持 24× 街道级细节）"
-          >
-            暗夜
-          </button>
-          <button
-            type="button"
             className={mapStyle === 'satellite' ? 'is-active is-sat' : ''}
             onClick={() => setMapStyle('satellite')}
-            title="真彩高清卫星影像（Esri World Imagery 多级瓦片）"
+            title="真彩高清卫星地图（Esri World Imagery + 地名国界，最高 24× 城市港口级）"
           >
             卫星
           </button>
           <button
             type="button"
+            className={mapStyle === 'dark' ? 'is-active' : ''}
+            onClick={() => setMapStyle('dark')}
+            title="暗夜极简底图（Esri Dark Gray Canvas + 城市标注）"
+          >
+            暗夜
+          </button>
+          <button
+            type="button"
             className={mapStyle === 'voyager' ? 'is-active is-day' : ''}
             onClick={() => setMapStyle('voyager')}
-            title="浅色高清街道地图（Carto Voyager Retina 多级瓦片）"
+            title="高清街道地图（Esri World Street Map，含地形、路网与完整地名）"
           >
-            浅图
+            地图
           </button>
         </div>
         <button

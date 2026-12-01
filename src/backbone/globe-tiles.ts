@@ -1,37 +1,52 @@
 import * as THREE from 'three'
 
-export type GlobeMapStyle = 'dark' | 'satellite' | 'voyager'
+export type GlobeMapStyle = 'satellite' | 'dark' | 'voyager'
 
-export const GLOBE_STYLE_STORAGE_KEY = 'mmwx_backbone_globe_map_style'
+export const GLOBE_STYLE_STORAGE_KEY = 'mmwx_backbone_globe_map_style_v2'
 
 export function readStoredGlobeMapStyle(): GlobeMapStyle {
   try {
+    const q = new URLSearchParams(window.location.search).get('map')
+    if (q === 'satellite' || q === 'dark' || q === 'voyager') return q
     const v = localStorage.getItem(GLOBE_STYLE_STORAGE_KEY)
-    if (v === 'dark' || v === 'satellite' || v === 'voyager') return v
+    if (v === 'satellite' || v === 'dark' || v === 'voyager') return v
   } catch {
     /* ignore */
   }
-  return 'dark'
+  return 'satellite'
 }
 
+const ESRI_BASE = 'https://server.arcgisonline.com/ArcGIS/rest/services'
+
 export function tileUrlForStyle(style: GlobeMapStyle, z: number, x: number, y: number): string {
-  const sub = ['a', 'b', 'c', 'd'][(x + y) & 3]
-  if (style === 'satellite') {
-    return `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`
+  if (style === 'dark') {
+    return `${ESRI_BASE}/Canvas/World_Dark_Gray_Base/MapServer/tile/${z}/${y}/${x}`
   }
   if (style === 'voyager') {
-    return `https://${sub}.basemaps.cartocdn.com/rastertiles/voyager/${z}/${x}/${y}@2x.png`
+    return `${ESRI_BASE}/World_Street_Map/MapServer/tile/${z}/${y}/${x}`
   }
-  return `https://${sub}.basemaps.cartocdn.com/dark_all/${z}/${x}/${y}@2x.png`
+  return `${ESRI_BASE}/World_Imagery/MapServer/tile/${z}/${y}/${x}`
+}
+
+/** Optional transparent reference label overlay composited onto base tiles (zero extra geometry or draw calls). */
+export function tileOverlayUrlForStyle(style: GlobeMapStyle, z: number, x: number, y: number): string | null {
+  if (z < 3) return null
+  if (style === 'dark') {
+    return `${ESRI_BASE}/Canvas/World_Dark_Gray_Reference/MapServer/tile/${z}/${y}/${x}`
+  }
+  if (style === 'satellite' && z >= 4) {
+    return `${ESRI_BASE}/Reference/World_Boundaries_and_Places/MapServer/tile/${z}/${y}/${x}`
+  }
+  return null
 }
 
 /**
- * Choose target Slippy XYZ tile zoom level [2..8] for the current 3D globe zoom [0.75..24].
- * Base z=2 (16 Retina tiles = 4K global map) stays pinned underneath as instant zero-hole fallback.
+ * Choose target Slippy XYZ tile zoom level [3..9] for the current 3D globe zoom [0.75..24].
+ * Base z=2 (16 tiles) stays pinned underneath as instant zero-hole global coverage while higher LODs stream in.
  */
 export function desiredDetailTileZoom(cameraZoom: number): number {
   const z = Math.max(0.75, Number.isFinite(cameraZoom) ? cameraZoom : 1.18)
-  return Math.max(2, Math.min(8, Math.round(Math.log2(Math.pow(z, 1.04) * 7.2))))
+  return Math.max(3, Math.min(9, Math.round(Math.log2(Math.pow(z, 1.04) * 14.4))))
 }
 
 export function mercatorYToLatDeg(normY: number): number {
@@ -70,10 +85,10 @@ export function latLonToSphereVec3(lon: number, lat: number, r: number, target =
 
 /**
  * Build an exact Web-Mercator-mapped curved spherical patch mesh for Slippy XYZ tile (z, x, y).
- * Vertices lie strictly on sphere radius `radius`, matching latLonToSphereVec3 to sub-millimeter precision.
+ * Subdivision density keeps chord sagitta <= 0.030 units at all zoom levels so tiles NEVER dip below the base sphere.
  */
 export function buildTileSphereGeometry(z: number, x: number, y: number, radius: number): THREE.BufferGeometry {
-  const segs = z <= 2 ? 12 : z === 3 ? 8 : z === 4 ? 6 : 4
+  const segs = z <= 2 ? 32 : z === 3 ? 16 : z === 4 ? 10 : z === 5 ? 8 : 6
   const n = 1 << z
   const vertCount = (segs + 1) * (segs + 1)
   const positions = new Float32Array(vertCount * 3)
@@ -136,18 +151,18 @@ export interface TileCoord {
 
 /**
  * Compute front-facing, camera-frustum-visible tiles at zoom level `z` using recursive quadtree descent
- * from z=2 so even z=8 (65,536 total tiles) evaluates in <0.2ms!
+ * from z=2 so even z=9 (262,144 total tiles) evaluates in <0.25ms.
  */
 export function computeVisibleTiles(
   camera: THREE.PerspectiveCamera,
   targetZ: number,
   radius: number,
-  maxTiles = 28,
+  maxTiles = 36,
 ): TileCoord[] {
   const camPos = camera.position
   const camDist = camPos.length()
   const camDir = camPos.clone().normalize()
-  // Exact geometric horizon cosine = R / camDist, with gentle angular margin so edge tiles preload cleanly
+  // Exact geometric horizon cosine = R / camDist, with gentle angular margin so limb tiles preload smoothly
   const horizonCos = Math.max(-0.15, radius / Math.max(radius + 0.5, camDist) - 0.14)
 
   camera.updateMatrixWorld()
@@ -174,7 +189,6 @@ export function computeVisibleTiles(
       const sep = pt.distanceTo(center)
       if (sep > tileRad) tileRad = sep
     }
-    // Back-face hemisphere cull with tile angular span margin
     const angularMargin = Math.min(0.45, (tileRad / radius) * 1.15)
     if (maxDot < horizonCos - angularMargin) return { visible: false, distSq: Infinity }
 
@@ -182,13 +196,11 @@ export function computeVisibleTiles(
     sphere.radius = tileRad * 1.25
     if (!frustum.intersectsSphere(sphere)) return { visible: false, distSq: Infinity }
 
-    // Distance to center of camera view axis
     samplePt.copy(center).normalize()
     const angDist = 1 - samplePt.dot(camDir)
     return { visible: true, distSq: angDist }
   }
 
-  // Recursive quadtree walk starting at z=2 (16 roots)
   let frontier: TileCoord[] = []
   for (let x = 0; x < 4; x++) {
     for (let y = 0; y < 4; y++) {
@@ -223,16 +235,24 @@ function createTileShaderMaterial(
   dayNight: boolean,
   style: GlobeMapStyle,
 ): THREE.ShaderMaterial {
-  const isBright = style !== 'dark'
+  // Subtle midnight-sapphire color grading for Dark Gray Canvas so it harmonizes with deep-space UI
+  const tint =
+    style === 'dark'
+      ? new THREE.Vector3(0.76, 0.90, 1.14)
+      : style === 'satellite'
+        ? new THREE.Vector3(1.02, 1.03, 1.05)
+        : new THREE.Vector3(0.98, 0.99, 1.0)
+
   return new THREE.ShaderMaterial({
     uniforms: {
       uTileTex: { value: tex },
       uSunDir: { value: sunDir.clone() },
       uDayNight: { value: dayNight ? 1.0 : 0.0 },
       uOpacity: { value: 0.0 },
+      uTint: { value: tint },
       // Linear-space multipliers (output goes through #include <colorspace_fragment> for true sRGB fidelity)
-      uNightFloor: { value: isBright ? 0.16 : 0.42 },
-      uDayGain: { value: style === 'satellite' ? 1.06 : style === 'voyager' ? 0.98 : 1.18 },
+      uNightFloor: { value: style === 'dark' ? 0.56 : style === 'satellite' ? 0.30 : 0.34 },
+      uDayGain: { value: style === 'satellite' ? 1.12 : style === 'voyager' ? 0.96 : 1.18 },
     },
     vertexShader: `
       varying vec2 vUv;
@@ -248,22 +268,23 @@ function createTileShaderMaterial(
       uniform vec3 uSunDir;
       uniform float uDayNight;
       uniform float uOpacity;
+      uniform vec3 uTint;
       uniform float uNightFloor;
       uniform float uDayGain;
       varying vec2 vUv;
       varying vec3 vWorldNormal;
       void main() {
         vec4 texel = texture2D(uTileTex, vUv);
-        vec3 col = texel.rgb;
+        vec3 col = texel.rgb * uTint;
         if (uDayNight > 0.5) {
           float ndl = dot(normalize(vWorldNormal), normalize(uSunDir));
           float dayF = smoothstep(-0.18, 0.22, ndl);
           float lit = mix(uNightFloor, uDayGain, dayF);
           col *= lit;
-          // Subtle cool blue night atmosphere tint + delicate warm terminator glow (linear space)
-          col += vec3(0.003, 0.009, 0.024) * (1.0 - dayF);
+          // Subtle cool night atmosphere fill + warm golden-rose twilight ribbon along terminator
+          col += vec3(0.004, 0.011, 0.028) * (1.0 - dayF);
           float tw = exp(-pow(ndl * 4.8, 2.0));
-          col += vec3(0.075, 0.026, 0.012) * tw;
+          col += vec3(0.08, 0.028, 0.012) * tw;
         } else {
           col *= uDayGain;
         }
@@ -273,9 +294,99 @@ function createTileShaderMaterial(
     `,
     transparent: true,
     depthWrite: false,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -1,
+  })
+}
+
+function buildPolarCapGeometry(north: boolean, radius: number): THREE.BufferGeometry {
+  const segs = 48
+  const rings = 4
+  const edgeLat = north ? 85.05112878 : -85.05112878
+  const poleLat = north ? 90 : -90
+  const positions: number[] = []
+  const normals: number[] = []
+  const indices: number[] = []
+  const tmp = new THREE.Vector3()
+
+  for (let r = 0; r <= rings; r++) {
+    const t = r / rings
+    const lat = edgeLat + (poleLat - edgeLat) * t
+    for (let i = 0; i <= segs; i++) {
+      const lon = (i / segs) * 360 - 180
+      latLonToSphereVec3(lon, lat, radius, tmp)
+      positions.push(tmp.x, tmp.y, tmp.z)
+      normals.push(tmp.x / radius, tmp.y / radius, tmp.z / radius)
+    }
+  }
+  const row = segs + 1
+  for (let r = 0; r < rings; r++) {
+    for (let i = 0; i < segs; i++) {
+      const a = r * row + i
+      const b = a + 1
+      const c = a + row
+      const d = c + 1
+      if (north) indices.push(a, b, c, b, d, c)
+      else indices.push(a, c, b, b, c, d)
+    }
+  }
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3))
+  geo.setIndex(indices)
+  return geo
+}
+
+function polarCapColorForStyle(style: GlobeMapStyle, north: boolean): THREE.Color {
+  if (style === 'voyager') return new THREE.Color(north ? '#b3d9ef' : '#eae7df')
+  if (style === 'dark') return new THREE.Color(north ? '#1b2430' : '#2c3645')
+  return new THREE.Color(north ? '#102a43' : '#cfdbe6')
+}
+
+function createPolarCapMaterial(
+  color: THREE.Color,
+  sunDir: THREE.Vector3,
+  dayNight: boolean,
+  style: GlobeMapStyle,
+): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uColor: { value: color.clone() },
+      uSunDir: { value: sunDir.clone() },
+      uDayNight: { value: dayNight ? 1.0 : 0.0 },
+      uNightFloor: { value: style === 'dark' ? 0.56 : style === 'satellite' ? 0.30 : 0.34 },
+      uDayGain: { value: style === 'satellite' ? 1.12 : style === 'voyager' ? 0.96 : 1.18 },
+    },
+    vertexShader: `
+      varying vec3 vWorldNormal;
+      void main() {
+        vWorldNormal = normalize((modelMatrix * vec4(normal, 0.0)).xyz);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uColor;
+      uniform vec3 uSunDir;
+      uniform float uDayNight;
+      uniform float uNightFloor;
+      uniform float uDayGain;
+      varying vec3 vWorldNormal;
+      void main() {
+        vec3 col = uColor;
+        if (uDayNight > 0.5) {
+          float ndl = dot(normalize(vWorldNormal), normalize(uSunDir));
+          float dayF = smoothstep(-0.18, 0.22, ndl);
+          col *= mix(uNightFloor, uDayGain, dayF);
+          col += vec3(0.004, 0.011, 0.028) * (1.0 - dayF);
+          float tw = exp(-pow(ndl * 4.8, 2.0));
+          col += vec3(0.08, 0.028, 0.012) * tw;
+        } else {
+          col *= uDayGain;
+        }
+        gl_FragColor = vec4(col, 1.0);
+        #include <colorspace_fragment>
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
   })
 }
 
@@ -300,15 +411,17 @@ export class GlobeTileManager {
   private baseRadius: number
   private maxAnisotropy: number
   private tiles = new Map<string, CachedTileEntry>()
-  private loading = new Map<string, HTMLImageElement>()
+  private loading = new Map<string, HTMLImageElement[]>()
   private failed = new Map<string, number>()
   private desiredKeys = new Set<string>()
   private disposed = false
   private lastScanAt = 0
   private lastScanPos = new THREE.Vector3(Infinity, Infinity, Infinity)
   private lastScanZ = -1
-  private readonly maxCache = 110
-  private readonly maxConcurrent = 10
+  private northCap: { mesh: THREE.Mesh; mat: THREE.ShaderMaterial }
+  private southCap: { mesh: THREE.Mesh; mat: THREE.ShaderMaterial }
+  private readonly maxCache = 140
+  private readonly maxConcurrent = 16
 
   constructor(opts: {
     style: GlobeMapStyle
@@ -322,6 +435,19 @@ export class GlobeTileManager {
     this.sunDir = opts.sunDir.clone()
     this.baseRadius = opts.baseRadius
     this.maxAnisotropy = Math.min(8, Math.max(1, opts.maxAnisotropy))
+
+    const nMat = createPolarCapMaterial(polarCapColorForStyle(this.style, true), this.sunDir, this.dayNight, this.style)
+    const nMesh = new THREE.Mesh(buildPolarCapGeometry(true, this.baseRadius), nMat)
+    nMesh.renderOrder = -19
+    this.group.add(nMesh)
+    this.northCap = { mesh: nMesh, mat: nMat }
+
+    const sMat = createPolarCapMaterial(polarCapColorForStyle(this.style, false), this.sunDir, this.dayNight, this.style)
+    const sMesh = new THREE.Mesh(buildPolarCapGeometry(false, this.baseRadius), sMat)
+    sMesh.renderOrder = -19
+    this.group.add(sMesh)
+    this.southCap = { mesh: sMesh, mat: sMat }
+
     this.preloadBaseShell()
   }
 
@@ -340,18 +466,26 @@ export class GlobeTileManager {
   setStyle(nextStyle: GlobeMapStyle) {
     if (this.style === nextStyle) return
     this.style = nextStyle
-    // Abort pending loads from previous style
-    for (const img of this.loading.values()) {
-      img.onload = null
-      img.onerror = null
-      img.src = ''
+    for (const imgs of this.loading.values()) {
+      for (const img of imgs) {
+        img.onload = null
+        img.onerror = null
+        img.src = ''
+      }
     }
     this.loading.clear()
     this.failed.clear()
-    // Hide meshes from old styles immediately; preload new z=2 base shell
     for (const entry of this.tiles.values()) {
       entry.mesh.visible = entry.style === nextStyle && entry.z === 2
     }
+    const nightFloor = nextStyle === 'dark' ? 0.56 : nextStyle === 'satellite' ? 0.30 : 0.34
+    const dayGain = nextStyle === 'satellite' ? 1.12 : nextStyle === 'voyager' ? 0.96 : 1.18
+    this.northCap.mat.uniforms.uColor.value.copy(polarCapColorForStyle(nextStyle, true))
+    this.northCap.mat.uniforms.uNightFloor.value = nightFloor
+    this.northCap.mat.uniforms.uDayGain.value = dayGain
+    this.southCap.mat.uniforms.uColor.value.copy(polarCapColorForStyle(nextStyle, false))
+    this.southCap.mat.uniforms.uNightFloor.value = nightFloor
+    this.southCap.mat.uniforms.uDayGain.value = dayGain
     this.lastScanZ = -1
     this.preloadBaseShell()
   }
@@ -359,6 +493,8 @@ export class GlobeTileManager {
   setDayNight(enabled: boolean) {
     this.dayNight = enabled
     const val = enabled ? 1.0 : 0.0
+    this.northCap.mat.uniforms.uDayNight.value = val
+    this.southCap.mat.uniforms.uDayNight.value = val
     for (const entry of this.tiles.values()) {
       entry.mat.uniforms.uDayNight.value = val
     }
@@ -377,15 +513,48 @@ export class GlobeTileManager {
     if (failTs && performance.now() - failTs < 30_000) return
     if (z > 2 && this.loading.size >= this.maxConcurrent) return
 
-    const img = new Image()
-    img.crossOrigin = 'anonymous'
-    img.decoding = 'async'
-    this.loading.set(key, img)
+    const baseImg = new Image()
+    baseImg.crossOrigin = 'anonymous'
+    baseImg.decoding = 'async'
+    const tracked: HTMLImageElement[] = [baseImg]
+    this.loading.set(key, tracked)
 
-    img.onload = () => {
+    const overlayUrl = tileOverlayUrlForStyle(style, z, x, y)
+    let overlayImg: HTMLImageElement | null = null
+    let overlayLoaded = false
+
+    const compositeOnCanvas = (canvas: HTMLCanvasElement, bImg: HTMLImageElement, oImg: HTMLImageElement | null) => {
+      const ctx = canvas.getContext('2d')
+      if (!ctx) return
+      ctx.clearRect(0, 0, canvas.width, canvas.height)
+      ctx.drawImage(bImg, 0, 0, canvas.width, canvas.height)
+      if (oImg && oImg.naturalWidth > 0) {
+        ctx.save()
+        ctx.globalAlpha = style === 'satellite' ? 0.82 : 0.92
+        ctx.drawImage(oImg, 0, 0, canvas.width, canvas.height)
+        ctx.restore()
+      }
+    }
+
+    let createdCanvas: HTMLCanvasElement | null = null
+    let createdTex: THREE.Texture | null = null
+
+    baseImg.onload = () => {
       this.loading.delete(key)
       if (this.disposed || style !== this.style) return
-      const tex = new THREE.Texture(img)
+
+      let tex: THREE.Texture
+      if (overlayUrl) {
+        const c = document.createElement('canvas')
+        c.width = baseImg.naturalWidth || 256
+        c.height = baseImg.naturalHeight || 256
+        compositeOnCanvas(c, baseImg, overlayLoaded ? overlayImg : null)
+        createdCanvas = c
+        tex = new THREE.CanvasTexture(c)
+      } else {
+        tex = new THREE.Texture(baseImg)
+      }
+      createdTex = tex
       tex.colorSpace = THREE.SRGBColorSpace
       tex.wrapS = THREE.ClampToEdgeWrapping
       tex.wrapT = THREE.ClampToEdgeWrapping
@@ -395,12 +564,13 @@ export class GlobeTileManager {
       tex.anisotropy = this.maxAnisotropy
       tex.needsUpdate = true
 
-      // Keep every tile strictly below cables/spires (GLOBE_RADIUS + 0.25) while layered cleanly by z
-      const layerRadius = this.baseRadius + 0.02 + z * 0.014
+      // Layer tiles cleanly from baseRadius (100.000 at z=2) up to 100.112 at z=9:
+      // strictly outside the inner base sphere (99.86) and strictly inside subsea cables (>= 100.22).
+      const layerRadius = this.baseRadius + (z - 2) * 0.016
       const geo = buildTileSphereGeometry(z, x, y, layerRadius)
       const mat = createTileShaderMaterial(tex, this.sunDir, this.dayNight, style)
       const mesh = new THREE.Mesh(geo, mat)
-      // Render strictly before transparent arcs/rings/atmosphere (renderOrder 0), layered cleanly z=2..8
+      // Render strictly after opaque base sphere and strictly before transparent cables/spires/rings/atmosphere
       mesh.renderOrder = -20 + z
       mesh.visible = z === 2 || this.desiredKeys.has(key)
 
@@ -410,12 +580,31 @@ export class GlobeTileManager {
       this.evictIfNeeded()
     }
 
-    img.onerror = () => {
+    baseImg.onerror = () => {
       this.loading.delete(key)
       this.failed.set(key, performance.now())
     }
 
-    img.src = tileUrlForStyle(style, z, x, y)
+    baseImg.src = tileUrlForStyle(style, z, x, y)
+
+    if (overlayUrl) {
+      overlayImg = new Image()
+      overlayImg.crossOrigin = 'anonymous'
+      overlayImg.decoding = 'async'
+      tracked.push(overlayImg)
+      overlayImg.onload = () => {
+        overlayLoaded = true
+        if (this.disposed || style !== this.style) return
+        if (createdCanvas && createdTex && baseImg.complete && baseImg.naturalWidth > 0) {
+          compositeOnCanvas(createdCanvas, baseImg, overlayImg)
+          createdTex.needsUpdate = true
+        }
+      }
+      overlayImg.onerror = () => {
+        /* overlay is purely decorative; base map tile already displays cleanly */
+      }
+      overlayImg.src = overlayUrl
+    }
   }
 
   private evictIfNeeded() {
@@ -439,13 +628,12 @@ export class GlobeTileManager {
 
     const detailZ = desiredDetailTileZoom(cameraZoom)
     const moved = camera.position.distanceToSquared(this.lastScanPos) > 0.08
-    if (now - this.lastScanAt > 110 && (moved || detailZ !== this.lastScanZ || this.loading.size < 4)) {
+    if (now - this.lastScanAt > 100 && (moved || detailZ !== this.lastScanZ || this.loading.size < 6)) {
       this.lastScanAt = now
       this.lastScanPos.copy(camera.position)
       this.lastScanZ = detailZ
 
       const nextDesired = new Set<string>()
-      // Always keep z=2 global base shell visible
       for (let x = 0; x < 4; x++) {
         for (let y = 0; y < 4; y++) {
           const k = this.tileKey(this.style, 2, x, y)
@@ -455,9 +643,8 @@ export class GlobeTileManager {
       }
 
       if (detailZ > 2) {
-        // Also keep intermediate parent level (detailZ - 1) warm so transitions while zooming stay razor sharp
-        if (detailZ >= 4) {
-          const parentTiles = computeVisibleTiles(camera, detailZ - 1, this.baseRadius, 18)
+        if (detailZ >= 5) {
+          const parentTiles = computeVisibleTiles(camera, detailZ - 1, this.baseRadius, 22)
           for (const t of parentTiles) {
             const k = this.tileKey(this.style, t.z, t.x, t.y)
             nextDesired.add(k)
@@ -467,7 +654,7 @@ export class GlobeTileManager {
           }
         }
 
-        const visible = computeVisibleTiles(camera, detailZ, this.baseRadius, 26)
+        const visible = computeVisibleTiles(camera, detailZ, this.baseRadius, 36)
         for (const t of visible) {
           const k = this.tileKey(this.style, t.z, t.x, t.y)
           nextDesired.add(k)
@@ -483,12 +670,11 @@ export class GlobeTileManager {
       }
     }
 
-    // Smooth opacity fade-in for newly loaded tiles
     for (const entry of this.tiles.values()) {
       if (!entry.mesh.visible) continue
       const cur = entry.mat.uniforms.uOpacity.value as number
       if (cur < 0.999) {
-        const next = Math.min(1, (now - entry.loadedAt) / 180)
+        const next = Math.min(1, (now - entry.loadedAt) / 160)
         entry.mat.uniforms.uOpacity.value = next
       }
     }
@@ -496,10 +682,12 @@ export class GlobeTileManager {
 
   dispose() {
     this.disposed = true
-    for (const img of this.loading.values()) {
-      img.onload = null
-      img.onerror = null
-      img.src = ''
+    for (const imgs of this.loading.values()) {
+      for (const img of imgs) {
+        img.onload = null
+        img.onerror = null
+        img.src = ''
+      }
     }
     this.loading.clear()
     for (const entry of this.tiles.values()) {
@@ -507,6 +695,11 @@ export class GlobeTileManager {
       entry.mesh.geometry.dispose()
       entry.mat.dispose()
       entry.tex.dispose()
+    }
+    for (const cap of [this.northCap, this.southCap]) {
+      this.group.remove(cap.mesh)
+      cap.mesh.geometry.dispose()
+      cap.mat.dispose()
     }
     this.tiles.clear()
   }
